@@ -1877,6 +1877,43 @@ def _anchors_in(root: Path, text: str, evidence_ids: set[str], issues: bool = Fa
     return len(ok), bad
 
 
+# a link reference definition, CommonMark's one-line form: up to three spaces, `[label]:`, a destination, an optional title
+REF_DEF_RE = re.compile(r"""^ {0,3}\[((?:\\.|[^\[\]\\])+)\]:[ \t]*(<[^<>]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$""")
+# `[text][label]`, `[label][]` or `[label]`; group 3 marks an inline link, `[text](...)`
+REF_USE_RE = re.compile(r"(?<!\\)\[((?:\\.|[^\[\]\\])*)\](?:\[((?:\\.|[^\[\]\\])*)\]|(\())?")
+CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+
+
+def _ref_label(label: str) -> str:
+    return " ".join(label.split()).casefold()
+
+
+def reference_definitions(lines: list[str]) -> dict[str, str]:
+    """Label to destination for every definition outside fenced code; the first definition of a label wins."""
+    out: dict[str, str] = {}
+    in_code = False
+    for line in lines:
+        if line.strip().startswith(("```", "~~~")):
+            in_code = not in_code
+            continue
+        m = None if in_code else REF_DEF_RE.match(line)
+        if m:
+            out.setdefault(_ref_label(m.group(1)), m.group(2))
+    return out
+
+
+def referenced_destinations(text: str, definitions: dict[str, str]) -> list[str]:
+    """The destinations of the reference links used in text. A label with no definition adds nothing."""
+    out: dict[str, None] = {}
+    for m in REF_USE_RE.finditer(CODE_SPAN_RE.sub(" ", text)):
+        if m.group(3):
+            continue
+        dest = definitions.get(_ref_label(m.group(2) or m.group(1)))
+        if dest:
+            out[dest] = None
+    return list(out)
+
+
 def check_anchors(root: Path, text: str, min_len: int = 40, issues: bool = False, ref: str | None = None) -> AnchorReport:
     rep = AnchorReport()
     lines = text.splitlines()
@@ -1886,6 +1923,7 @@ def check_anchors(root: Path, text: str, min_len: int = 40, issues: bool = False
         m = re.match(r"^\s*(?:[-*]|\|)\s*(E-\d+)\b", line)
         if m:
             evidence_ids.add(m.group(1))
+    definitions = reference_definitions(lines)
     in_code, in_opinion = False, False
     para: list[tuple[int, str]] = []
 
@@ -1899,7 +1937,10 @@ def check_anchors(root: Path, text: str, min_len: int = 40, issues: bool = False
             para.clear()
             return
         rep.claims += 1
-        n_ok, bad = _anchors_in(root, joined, evidence_ids, issues, ref)
+        # a reference link anchors what the same destination would inline, `[text](destination)`
+        prose = " ".join(t for _, t in para if not REF_DEF_RE.match(t))
+        linked = "".join(f" ({d})" for d in referenced_destinations(prose, definitions))
+        n_ok, bad = _anchors_in(root, joined + linked, evidence_ids, issues, ref)
         admitted = ADMIT_RE.search(joined) is not None
         if bad and not admitted:
             rep.unresolved.append((first, ", ".join(bad[:4])))
