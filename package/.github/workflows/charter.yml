@@ -6,7 +6,10 @@ on:
     branches: [main, staging]
 jobs:
   gates:
-    runs-on: ubuntu-latest
+    # A private repository with self-hosted runners sets the repository variable RUNS_ON (a JSON label list, for
+    # example ["self-hosted","lemac"]); without it, GitHub's runner. A public repository never sets it: a fork's
+    # pull request would run on the self-hosted machine.
+    runs-on: ${{ vars.RUNS_ON && fromJSON(vars.RUNS_ON) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
