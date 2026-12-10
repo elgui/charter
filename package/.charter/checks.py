@@ -1167,6 +1167,19 @@ def check_decisions_text(root: Path, decs: dict[str, dict], rp: str, text: str) 
     return out
 
 
+def check_unit_id_stem(unit: dict) -> list[Finding]:
+    """Warn when an open unit's `id:` is not its file stem. Charter finds either form, but tele-claude's
+    supervised runs read `.taskets/<id>.md` only, so a launch is refused. A unit with no `id:` uses its stem."""
+    path = str(unit.get("_path", ""))
+    stem = Path(path).stem
+    uid = str(unit.get("id") or "")
+    if not path or not uid or uid == stem:
+        return []
+    return [Finding("units", "warn", f"unit file {path} has id `{uid}`, not its file stem `{stem}`; tele-claude's supervised runs read "
+                                     f".taskets/<id>.md, so a run that names this unit is refused", path=path,
+                    override=f"rename the file to {uid}.md, or set `id: {stem}`")]
+
+
 def check_unit_decisions(root: Path, decs: dict[str, dict], unit: dict) -> list[Finding]:
     """A unit's `decisions:` key names what it relies on; say when one is gone, no longer active, or, once the
     unit is past planning, not yet ruled. Naming a decision holds nothing: a checkpoint holds."""
@@ -1521,7 +1534,8 @@ def owner_only_changes(rp: str, old: str | None, new: str | None, context: str =
     if rp in OWNER_ONLY_FILES or lib.matches_any(rp, OWNER_ONLY_GLOBS):
         why.append(f"{rp} decides what the gates enforce")
     elif rp == lib.LEGACY_FILE:
-        ids = lambda t: {x for x in (l.split("#", 1)[0].strip() for l in t.splitlines()) if x}
+        def ids(t):
+            return {x for x in (l.split("#", 1)[0].strip() for l in t.splitlines()) if x}
         added = sorted(ids(new) - ids(old))
         if added:   # removing an entry only strengthens the done gate
             why.append(f"adding {', '.join(added[:3])} to {rp} exempts them from the done gate")
@@ -1594,7 +1608,8 @@ def release_change(rp: str, read) -> bool:
         files = json.loads(read(MANIFEST) or b"").get("files") or {}
     except (ValueError, AttributeError):
         return False
-    sha = lambda b: hashlib.sha256(b).hexdigest() if b is not None else None
+    def sha(b):
+        return hashlib.sha256(b).hexdigest() if b is not None else None
     if rp == MANIFEST:
         return bool(files) and all(sha(read(f)) == h for f, h in files.items())
     return rp in files and sha(read(rp)) == files[rp]
@@ -1603,7 +1618,8 @@ def release_change(rp: str, read) -> bool:
 def owner_only_staged(root: Path, cfg: dict, paths: list[str]) -> dict[str, list[str]]:
     """The staged paths whose change is the owner's, with the reasons; an upgrade's package files are not."""
     out = {}
-    read = lambda f: blob(root, f":{f}")
+    def read(f):
+        return blob(root, f":{f}")
     for rp in [p for p in paths if may_be_owner_only(p)]:
         why = owner_only_changes(rp, head_text(root, rp), staged_text(root, rp), "commit", lib.as_list(cfg.get("done_statuses")))
         if why and not release_change(rp, read):
