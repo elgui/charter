@@ -1894,6 +1894,89 @@ def _anchors_in(root: Path, text: str, evidence_ids: set[str], issues: bool = Fa
     return len(ok), bad
 
 
+# a link reference definition, CommonMark's one-line form: up to three spaces, `[label]:`, a destination, an optional title
+REF_DEF_RE = re.compile(r"""^ {0,3}\[((?:\\.|[^\[\]\\])+)\]:[ \t]*(<[^<>]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$""")
+# `[text][label]`, `[label][]` or `[label]`; group 3 marks an inline link, `[text](...)`
+REF_USE_RE = re.compile(r"(?<!\\)\[((?:\\.|[^\[\]\\])*)\](?:\[((?:\\.|[^\[\]\\])*)\]|(\())?")
+# a task list item's box, `- [ ]` or `1. [x]`: a checkbox, never a link
+TASK_BOX_RE = re.compile(r"^((?:[-*+]|\d+[.)])[ \t]+)\[[ xX]\](?=\s|$)")
+FENCE_RE = re.compile(r"(`{3,}|~{3,})(.*)")
+BACKTICKS_RE = re.compile(r"`+")
+
+
+def _ref_label(label: str) -> str:
+    return " ".join(label.split()).casefold()
+
+
+def _comment_open_after(line: str, open_: bool) -> bool:
+    """Whether an HTML comment is still open at the end of line, given whether one was open at its start."""
+    pos = 0
+    while True:
+        j = line.find("-->" if open_ else "<!--", pos)
+        if j < 0:
+            return open_
+        pos, open_ = j + (3 if open_ else 4), not open_
+
+
+def _without_code_spans(text: str) -> str:
+    """text with each code span replaced by a space: a run of backticks closes at the next run of the same length.
+    One pass over the runs, so a line of many unmatched runs costs linear time, not quadratic as a regex would."""
+    runs = [(m.start(), m.end()) for m in BACKTICKS_RE.finditer(text)]
+    by_len: dict[int, list[int]] = {}
+    for k, (a, b) in enumerate(runs):
+        by_len.setdefault(b - a, []).append(k)
+    cursor = dict.fromkeys(by_len, 0)
+    out, pos, k = [], 0, 0
+    while k < len(runs):
+        n = runs[k][1] - runs[k][0]
+        same = by_len[n]
+        while cursor[n] < len(same) and same[cursor[n]] <= k:
+            cursor[n] += 1
+        if cursor[n] == len(same):   # no closing run: these backticks are literal
+            k += 1
+            continue
+        close = same[cursor[n]]
+        out += [text[pos:runs[k][0]], " "]
+        pos, k = runs[close][1], close + 1
+    return "".join(out) + text[pos:]
+
+
+def reference_definitions(lines: list[str]) -> dict[str, str]:
+    """Label to destination for every definition outside fenced code; the first definition of a label wins. A fence
+    closes, as in CommonMark, only on a run of its own character at least as long, so a ``` inside ```` stays code."""
+    out: dict[str, str] = {}
+    fence = ""   # the open fence's marker: only a run of the same character, at least as long, closes it
+    in_comment = False   # a definition inside an HTML comment is not rendered, so it cites nothing a reader sees
+    for line in lines:
+        # a `<!--` quoted in a code span opens nothing
+        if in_comment or (not fence and "<!--" in _without_code_spans(line)):
+            in_comment = _comment_open_after(line if in_comment else _without_code_spans(line), in_comment)
+            continue
+        f = FENCE_RE.match(line.strip())
+        if f and not fence:
+            fence = f.group(1)
+            continue
+        if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence) and not f.group(2).strip():
+            fence = ""
+            continue
+        m = None if fence else REF_DEF_RE.match(line)
+        if m and _ref_label(m.group(1)):   # a label needs a character other than a space
+            out.setdefault(_ref_label(m.group(1)), m.group(2))
+    return out
+
+
+def referenced_destinations(text: str, definitions: dict[str, str]) -> list[str]:
+    """The destinations of the reference links used in text. A label with no definition adds nothing."""
+    out: dict[str, None] = {}
+    for m in REF_USE_RE.finditer(_without_code_spans(text)):
+        if m.group(3):
+            continue
+        dest = definitions.get(_ref_label(m.group(2) or m.group(1)))
+        if dest:
+            out[dest] = None
+    return list(out)
+
+
 def check_anchors(root: Path, text: str, min_len: int = 40, issues: bool = False, ref: str | None = None) -> AnchorReport:
     rep = AnchorReport()
     lines = text.splitlines()
@@ -1903,6 +1986,7 @@ def check_anchors(root: Path, text: str, min_len: int = 40, issues: bool = False
         m = re.match(r"^\s*(?:[-*]|\|)\s*(E-\d+)\b", line)
         if m:
             evidence_ids.add(m.group(1))
+    definitions = reference_definitions(lines)
     in_code, in_opinion = False, False
     para: list[tuple[int, str]] = []
 
@@ -1916,7 +2000,10 @@ def check_anchors(root: Path, text: str, min_len: int = 40, issues: bool = False
             para.clear()
             return
         rep.claims += 1
-        n_ok, bad = _anchors_in(root, joined, evidence_ids, issues, ref)
+        # a reference link anchors what the same destination would inline, `[text](destination)`
+        prose = " ".join(TASK_BOX_RE.sub(r"\1", t) for _, t in para if not REF_DEF_RE.match(t))
+        linked = "".join(f" ({d})" for d in referenced_destinations(prose, definitions))
+        n_ok, bad = _anchors_in(root, joined + linked, evidence_ids, issues, ref)
         admitted = ADMIT_RE.search(joined) is not None
         if bad and not admitted:
             rep.unresolved.append((first, ", ".join(bad[:4])))

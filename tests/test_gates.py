@@ -257,6 +257,109 @@ class Anchors(unittest.TestCase):
         self.assertEqual(r2.returncode, 0, r2.stdout)
 
 
+class ReferenceLinks(unittest.TestCase):
+    """`charter anchors` resolves reference-style links: a use counts as its definition would inline."""
+
+    CLAIM = "The daily read takes everything live from the tracker %s."
+    URL = "https://example.com/steer"
+
+    def setUp(self):
+        self.root = make_project()
+
+    def tearDown(self):
+        cleanup(self.root)
+
+    def anchors(self, text):
+        doc = self.root / "doc.md"
+        doc.write_text("# R\n\n" + text)
+        r = charter(self.root, "anchors", str(doc))
+        return r.returncode, r.stdout
+
+    def assertAnchored(self, text):
+        rc, out = self.anchors(text)
+        self.assertEqual(rc, 0, text + out)
+        self.assertIn(" 0 unanchored, 0 unresolved", out, text)
+
+    def assertUnanchored(self, text):
+        rc, out = self.anchors(text)
+        self.assertEqual(rc, 1, text + out)
+        self.assertIn("unanchored L3:", out, text)
+
+    def test_full_collapsed_and_shortcut_references_are_anchored(self):
+        for use, label in (("[Daily read][steer]", "steer"), ("[Daily read][]", "Daily read"), ("[Daily read]", "Daily read")):
+            with self.subTest(use=use):
+                self.assertAnchored(f"{self.CLAIM % use}\n\n[{label}]: {self.URL}\n")
+
+    def test_undefined_label_is_unanchored(self):
+        for use in ("[Daily read][nope]", "[Daily read][]", "[Daily read]", "[steer][nope]"):
+            with self.subTest(use=use):
+                self.assertUnanchored(f"{self.CLAIM % use}\n\n[steer]: {self.URL}\n")
+
+    def test_labels_match_without_case_and_spacing_and_across_a_line_break(self):
+        self.assertAnchored(f"{self.CLAIM % ('[read][DAILY' + chr(10) + 'Read]')}\n\n  [daily   read]: <{self.URL}> \"Steering\"\n")
+
+    def test_a_definition_before_its_use_and_a_path_destination(self):
+        self.assertAnchored(f"[code]: app/health.py\n\n{self.CLAIM % '[the code][code]'}\n")
+
+    def test_a_destination_follows_the_inline_link_rules(self):
+        for dest in ("docs/no-such.md", "#start-the-day"):
+            with self.subTest(dest=dest):
+                self.assertUnanchored(f"{self.CLAIM % '[read][r]'}\n\n[r]: {dest}\n")
+        rc, out = self.anchors(f"{self.CLAIM % '[read][r]'}\n\n[r]: app/health.py:999\n")
+        self.assertIn("unresolved L3: app/health.py:999", out)
+
+    def test_what_is_not_a_link_or_not_a_definition_stays_unanchored(self):
+        define = f"\n\n[steer]: {self.URL}\n"
+        for use in ("`[steer]`", "\\[steer]", "[steer](#start-the-day)"):
+            with self.subTest(use=use):
+                self.assertUnanchored(self.CLAIM % use + define)
+        for block in (f"```\n[steer]: {self.URL}\n```", f"    [steer]: {self.URL}", f"[steer]: {self.URL} and more words"):
+            with self.subTest(block=block):
+                self.assertUnanchored(f"{self.CLAIM % '[steer]'}\n\n{block}\n")
+
+    def test_a_task_box_or_a_blank_label_is_not_a_reference(self):
+        for item, label in (("- [x]", "x"), ("1. [X]", "x"), ("* [ ]", " ")):
+            with self.subTest(item=item):
+                self.assertUnanchored(f"{item} {self.CLAIM % 'today'}\n\n[{label}]: {self.URL}\n")
+        # the same label used as a link after the box still counts
+        self.assertAnchored(f"- [x] {self.CLAIM % '[x]'}\n\n[x]: {self.URL}\n")
+
+    def test_a_definition_inside_a_fence_that_shows_another_fence_is_code(self):
+        # a ``` or ~~~ line inside a ```` block does not close it, so the definition shown there is not read
+        for fence, inner in (("````", "```"), ("```", "~~~")):
+            with self.subTest(fence=fence):
+                self.assertUnanchored(f"{self.CLAIM % '[steer]'}\n\n{fence}\n{inner}\n[steer]: {self.URL}\n{inner}\n{fence}\n")
+        self.assertAnchored(f"{self.CLAIM % '[steer]'}\n\n````\nshown\n`````\n\n[steer]: {self.URL}\n")
+
+    def test_a_definition_inside_an_html_comment_is_not_read(self):
+        for block in (f"<!--\n[steer]: {self.URL}\n-->", f"<!-- note\n\n[steer]: {self.URL}\n\nend -->"):
+            with self.subTest(block=block):
+                self.assertUnanchored(f"{self.CLAIM % '[steer]'}\n\n{block}\n")
+        # a comment closed on its own line, or a `<!--` quoted in a code span, leaves the definitions after it live
+        self.assertAnchored(f"{self.CLAIM % '[steer]'} Write `<!--` to open a note.\n\n[steer]: {self.URL}\n")
+        self.assertAnchored(f"{self.CLAIM % '[steer]'}\n\n<!-- a note --> <!--\nmore -->\n\n[steer]: {self.URL}\n")
+
+    def test_code_spans_are_matched_by_run_length_in_linear_time(self):
+        import sys
+        import time
+        from helpers import PKG
+        sys.path.insert(0, str(PKG / ".charter"))
+        import checks
+        strip = checks._without_code_spans
+        for text, want in (("a `[x]` b", "a   b"), ("``a`b`` [x]", "  [x]"), ("` a `` b", "` a `` b"),
+                           ("`a` `` b ``", "   "), ("```", "```"), ("x``y`z``", "x ")):
+            with self.subTest(text=text):
+                self.assertEqual(strip(text), want)
+        # runs of 1, 2, 3, ... backticks never close: a backtracking regex took about 5 s on this 320 KB line
+        line, n = [], 1
+        while sum(map(len, line)) < 320_000:
+            line.append("`" * n + "a")
+            n += 1
+        start = time.monotonic()
+        self.assertEqual(strip("".join(line)), "".join(line))
+        self.assertLess(time.monotonic() - start, 1.0)
+
+
 class SessionHooks(unittest.TestCase):
     def setUp(self):
         self.root = make_project()
