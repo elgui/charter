@@ -21,6 +21,7 @@ class IdStem(unittest.TestCase):
         self.assertIn("u1-some-slug.md", out)
         self.assertIn(".taskets/<id>.md", out)
         self.assertIn("tele-claude", out)
+        self.assertEqual(r.returncode, 0, out)
 
     def test_id_equal_to_stem_does_not_warn(self):
         r = self.run_check("u1.md")
