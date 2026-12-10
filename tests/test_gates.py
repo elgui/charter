@@ -331,6 +331,26 @@ class ReferenceLinks(unittest.TestCase):
         # a comment closed on its own line leaves the definitions after it live
         self.assertAnchored(f"{self.CLAIM % '[steer]'}\n\n<!-- a note --> <!--\nmore -->\n\n[steer]: {self.URL}\n")
 
+    def test_code_spans_are_matched_by_run_length_in_linear_time(self):
+        import sys
+        import time
+        from helpers import PKG
+        sys.path.insert(0, str(PKG / ".charter"))
+        import checks
+        strip = checks._without_code_spans
+        for text, want in (("a `[x]` b", "a   b"), ("``a`b`` [x]", "  [x]"), ("` a `` b", "` a `` b"),
+                           ("`a` `` b ``", "   "), ("```", "```"), ("x``y`z``", "x ")):
+            with self.subTest(text=text):
+                self.assertEqual(strip(text), want)
+        # runs of 1, 2, 3, ... backticks never close: a backtracking regex took about 5 s on this 320 KB line
+        line, n = [], 1
+        while sum(map(len, line)) < 320_000:
+            line.append("`" * n + "a")
+            n += 1
+        start = time.monotonic()
+        self.assertEqual(strip("".join(line)), "".join(line))
+        self.assertLess(time.monotonic() - start, 1.0)
+
 
 class SessionHooks(unittest.TestCase):
     def setUp(self):

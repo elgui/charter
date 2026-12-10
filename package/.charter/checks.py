@@ -1882,7 +1882,7 @@ REF_DEF_RE = re.compile(r"""^ {0,3}\[((?:\\.|[^\[\]\\])+)\]:[ \t]*(<[^<>]*>|[^\s
 # `[text][label]`, `[label][]` or `[label]`; group 3 marks an inline link, `[text](...)`
 REF_USE_RE = re.compile(r"(?<!\\)\[((?:\\.|[^\[\]\\])*)\](?:\[((?:\\.|[^\[\]\\])*)\]|(\())?")
 FENCE_RE = re.compile(r"(`{3,}|~{3,})(.*)")
-CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
+BACKTICKS_RE = re.compile(r"`+")
 
 
 def _ref_label(label: str) -> str:
@@ -1897,6 +1897,29 @@ def _comment_open_after(line: str, open_: bool) -> bool:
         if j < 0:
             return open_
         pos, open_ = j + (3 if open_ else 4), not open_
+
+
+def _without_code_spans(text: str) -> str:
+    """text with each code span replaced by a space: a run of backticks closes at the next run of the same length.
+    One pass over the runs, so a line of many unmatched runs costs linear time, not quadratic as a regex would."""
+    runs = [(m.start(), m.end()) for m in BACKTICKS_RE.finditer(text)]
+    by_len: dict[int, list[int]] = {}
+    for k, (a, b) in enumerate(runs):
+        by_len.setdefault(b - a, []).append(k)
+    cursor = dict.fromkeys(by_len, 0)
+    out, pos, k = [], 0, 0
+    while k < len(runs):
+        n = runs[k][1] - runs[k][0]
+        same = by_len[n]
+        while cursor[n] < len(same) and same[cursor[n]] <= k:
+            cursor[n] += 1
+        if cursor[n] == len(same):   # no closing run: these backticks are literal
+            k += 1
+            continue
+        close = same[cursor[n]]
+        out += [text[pos:runs[k][0]], " "]
+        pos, k = runs[close][1], close + 1
+    return "".join(out) + text[pos:]
 
 
 def reference_definitions(lines: list[str]) -> dict[str, str]:
@@ -1925,7 +1948,7 @@ def reference_definitions(lines: list[str]) -> dict[str, str]:
 def referenced_destinations(text: str, definitions: dict[str, str]) -> list[str]:
     """The destinations of the reference links used in text. A label with no definition adds nothing."""
     out: dict[str, None] = {}
-    for m in REF_USE_RE.finditer(CODE_SPAN_RE.sub(" ", text)):
+    for m in REF_USE_RE.finditer(_without_code_spans(text)):
         if m.group(3):
             continue
         dest = definitions.get(_ref_label(m.group(2) or m.group(1)))
