@@ -36,6 +36,12 @@ class IdStem(unittest.TestCase):
         self.assertEqual(checks.check_unit_id_stem({"id": "a", "_path": ".taskets/a.md"}), [])
         self.assertEqual(checks.check_unit_id_stem({"_path": ".taskets/a-b.md"}), [])
 
+    def test_remedy_keeps_the_id(self):
+        # An active session, a chain or a group names the unit by its id: changing `id:` orphans them.
+        f = checks.check_unit_id_stem({"id": "a", "_path": ".taskets/a-b.md"})[0]
+        self.assertIn("rename the file to a.md", f.override)
+        self.assertNotIn("set `id:", f.override)
+
 
 if __name__ == "__main__":
     unittest.main()

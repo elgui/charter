@@ -1177,7 +1177,8 @@ def check_unit_id_stem(unit: dict) -> list[Finding]:
         return []
     return [Finding("units", "warn", f"unit file {path} has id `{uid}`, not its file stem `{stem}`; tele-claude's supervised runs read "
                                      f".taskets/<id>.md, so a run that names this unit is refused", path=path,
-                    override=f"rename the file to {uid}.md, or set `id: {stem}`")]
+                    override=f"rename the file to {uid}.md (git mv); keep the id, which an active session, a chain "
+                             f"or a group may already name")]
 
 
 def check_unit_decisions(root: Path, decs: dict[str, dict], unit: dict) -> list[Finding]:
