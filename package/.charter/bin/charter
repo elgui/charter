@@ -203,6 +203,7 @@ def _check(a, root: Path, cfg: dict, gates: set, rep) -> None:
         for u in units.values():
             if str(u.get("status", "")) not in done_st and str(u.get("status", "")) not in lib.TERMINAL_STATUSES:
                 rep.add(*checks.check_unit_decisions(root, decs, u))
+                rep.add(*checks.check_unit_id_stem(u))
         bound = [d for d in decs.values() if d.get("check") and str(d.get("status", "active")) == "active"
                  and (not a.staged or any(lib.matches_any(p, lib.as_list(d.get("binds"))) for p in paths))]
         dirty = checks.unstaged_paths(root) if (a.staged and bound) else []
@@ -297,6 +298,7 @@ def _unit_state(root: Path, cfg: dict, u: dict, legacy: set[str] = frozenset(), 
             "historical": historical, "log": log}
     if done:
         ran = k["sha"] or k["run"] or historical
+        info["ran"] = bool(ran)
         if boxes and info["open"] == 0 and ran and not bad:
             return "accepted", info
         if u["_id"] in legacy and not lib.section(body, "Acceptance"):
@@ -553,6 +555,37 @@ def _num(v, prefix: str = "") -> float:
         return float("inf")
 
 
+# The statuses charter reads besides the config's `done_statuses` and lib.TERMINAL_STATUSES; "" is no status.
+_READ_STATUSES = ("", "next", "later", "now", "blocked", "in-progress")
+
+
+def _unread_statuses(cfg: dict, units: dict) -> list[dict]:
+    """The open units whose status charter does not read (0.4.29). `near` is the status read that it differs from only
+    by case, or by an underscore or a space where that status has a hyphen; else None."""
+    read = (*lib.as_list(cfg.get("done_statuses")), *lib.TERMINAL_STATUSES, *_READ_STATUSES)
+    out = []
+    for uid, u in units.items():
+        status = str(u.get("status", ""))
+        t = status.strip()
+        if t in read or not rails.is_open(u, cfg):
+            continue
+        forms = (t.lower(), re.sub(r"[_ ]", "-", t.lower()))
+        near = next((s for s in read if s and s.lower() in forms), None)
+        out.append({"id": uid, "status": status, "path": u["_path"], "near": near})
+    return out
+
+
+def _trails(status: str, states: list[str]) -> str | None:
+    """How a rail's status trails the states of the units on it (0.4.29): "finished" when it is not closed and every
+    unit on it is, "started" when it is todo and work on one has started; else None. The owner's queue (owner.queue)
+    asks to close the finished rails that are not todo, and only those."""
+    if status not in rails.CLOSED and states and all(st in FINISHED for st in states):
+        return "finished"
+    if status == "todo" and any(st in ("in-progress", "accepted", "done-unaccepted") for st in states):
+        return "started"
+    return None
+
+
 def cmd_next(a) -> int:
     """Where the work stands and what comes next, from the project's own files: the active unit, the road's open
     items and the units on them, open units the road does not name, what waits on the owner, and the gates over
@@ -640,6 +673,13 @@ def cmd_next(a) -> int:
         if len(ahead) > n:
             L.append(f"- +{len(ahead) - n} more (`--limit`)")
 
+    near = [x for x in _unread_statuses(cfg, units) if x["near"]]
+    if near:
+        L += ["", "Statuses charter does not read (near-misses):"]
+        L += [f"- {x['id']}: `{x['status']}` is not read; did you mean `{x['near']}`? ({x['path']})" for x in near[:n]]
+        if len(near) > n:
+            L.append(f"- +{len(near) - n} more (`--limit`)")
+
     unacc = [uid for uid in units if states[uid][0] == "done-unaccepted"]
     old = sum(1 for uid in units if states[uid][0] == "done-before-charter")
     L += ["", "Done without acceptance (the evidence is missing):"]
@@ -678,7 +718,9 @@ def _int_or(v):
 def _next_json(root: Path, cfg: dict, units: dict, states: dict, aid: str | None) -> dict:
     """The road a tool reads (`charter next --json`, 0.4.13): every rail of charter/rails.md in the road's order with
     every unit on it, the open units off the road, the done units without acceptance, and the size of the owner's
-    queue. No `--limit` cut. `rails` is null for a project without charter/rails.md, and `open` then lists every open
+    queue. No `--limit` cut. Since 0.4.29 also what a tool would otherwise derive again: where an off-road unit sits,
+    why a done unit is not accepted, a rail's status that trails its units, and the statuses charter does not read.
+    `rails` is null for a project without charter/rails.md, and `open` then lists every open
     unit, the active one included, in the order the text `next` offers them; with the file, `open` is null, since
     `rails` and `off_road` hold them."""
     def row(uid: str) -> dict:
@@ -698,18 +740,25 @@ def _next_json(root: Path, cfg: dict, units: dict, states: dict, aid: str | None
             citing = sorted((uid for uid in units if rid in on[uid]),
                             key=lambda uid: (_num(units[uid].get("group_order")), _num(units[uid].get("order")), uid))
             out_rails.append({"id": rid, "title": it["title"], "status": it["status"], "order": it["order"],
+                              "groups": it["groups"], "line": it["line"],
+                              "trails": _trails(it["status"], [states[uid][0] for uid in citing]),
                               "units": [row(uid) for uid in citing]})
         for uid, u in units.items():
             if (states[uid][0] in _NEXT_RANK or uid == aid) and rails.is_open(u, cfg):
                 why = rails.off_road(u, keys, items)
                 if why is not None:
-                    off_road.append({"id": uid, "reason": why[0], "path": u["_path"]})
+                    r = row(uid)
+                    off_road.append({"id": uid, "reason": why[0], "closed_rail": why[1],
+                                     **{k: r[k] for k in ("path", "title", "status", "state", "group")}})
     else:
         out_open = [row(uid) for uid in sorted((uid for uid in units if states[uid][0] in _NEXT_RANK), key=_roadless_order(units, states))]
     unacc = [uid for uid in units if states[uid][0] == "done-unaccepted"]
     queue = ownerq.queue(root, cfg, units, {uid: st[0] for uid, st in states.items()})
     return {**_schema(root), "active": aid, "rails": out_rails, "open": out_open, "off_road": off_road,
-            "done_without_acceptance": [{k: row(uid)[k] for k in ("id", "title", "status", "path")} for uid in unacc],
+            "done_without_acceptance": [{**{k: row(uid)[k] for k in ("id", "title", "status", "path")},
+                                         "reason": {"open_boxes": states[uid][1]["open"], "unresolved": states[uid][1]["bad"],
+                                                    "ran": states[uid][1]["ran"]}} for uid in unacc],
+            "unread_statuses": _unread_statuses(cfg, units),
             "owner_waiting": len(queue)}
 
 
