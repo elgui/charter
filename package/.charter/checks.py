@@ -1881,6 +1881,8 @@ def _anchors_in(root: Path, text: str, evidence_ids: set[str], issues: bool = Fa
 REF_DEF_RE = re.compile(r"""^ {0,3}\[((?:\\.|[^\[\]\\])+)\]:[ \t]*(<[^<>]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$""")
 # `[text][label]`, `[label][]` or `[label]`; group 3 marks an inline link, `[text](...)`
 REF_USE_RE = re.compile(r"(?<!\\)\[((?:\\.|[^\[\]\\])*)\](?:\[((?:\\.|[^\[\]\\])*)\]|(\())?")
+# a task list item's box, `- [ ]` or `1. [x]`: a checkbox, never a link
+TASK_BOX_RE = re.compile(r"^((?:[-*+]|\d+[.)])[ \t]+)\[[ xX]\](?=\s|$)")
 FENCE_RE = re.compile(r"(`{3,}|~{3,})(.*)")
 BACKTICKS_RE = re.compile(r"`+")
 
@@ -1941,7 +1943,7 @@ def reference_definitions(lines: list[str]) -> dict[str, str]:
             fence = ""
             continue
         m = None if fence else REF_DEF_RE.match(line)
-        if m:
+        if m and _ref_label(m.group(1)):   # a label needs a character other than a space
             out.setdefault(_ref_label(m.group(1)), m.group(2))
     return out
 
@@ -1982,7 +1984,7 @@ def check_anchors(root: Path, text: str, min_len: int = 40, issues: bool = False
             return
         rep.claims += 1
         # a reference link anchors what the same destination would inline, `[text](destination)`
-        prose = " ".join(t for _, t in para if not REF_DEF_RE.match(t))
+        prose = " ".join(TASK_BOX_RE.sub(r"\1", t) for _, t in para if not REF_DEF_RE.match(t))
         linked = "".join(f" ({d})" for d in referenced_destinations(prose, definitions))
         n_ok, bad = _anchors_in(root, joined + linked, evidence_ids, issues, ref)
         admitted = ADMIT_RE.search(joined) is not None

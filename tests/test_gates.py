@@ -317,6 +317,13 @@ class ReferenceLinks(unittest.TestCase):
             with self.subTest(block=block):
                 self.assertUnanchored(f"{self.CLAIM % '[steer]'}\n\n{block}\n")
 
+    def test_a_task_box_or_a_blank_label_is_not_a_reference(self):
+        for item, label in (("- [x]", "x"), ("1. [X]", "x"), ("* [ ]", " ")):
+            with self.subTest(item=item):
+                self.assertUnanchored(f"{item} {self.CLAIM % 'today'}\n\n[{label}]: {self.URL}\n")
+        # the same label used as a link after the box still counts
+        self.assertAnchored(f"- [x] {self.CLAIM % '[x]'}\n\n[x]: {self.URL}\n")
+
     def test_a_definition_inside_a_fence_that_shows_another_fence_is_code(self):
         # a ``` or ~~~ line inside a ```` block does not close it, so the definition shown there is not read
         for fence, inner in (("````", "```"), ("```", "~~~")):
