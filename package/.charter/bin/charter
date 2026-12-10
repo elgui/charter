@@ -203,6 +203,7 @@ def _check(a, root: Path, cfg: dict, gates: set, rep) -> None:
         for u in units.values():
             if str(u.get("status", "")) not in done_st and str(u.get("status", "")) not in lib.TERMINAL_STATUSES:
                 rep.add(*checks.check_unit_decisions(root, decs, u))
+                rep.add(*checks.check_unit_id_stem(u))
         bound = [d for d in decs.values() if d.get("check") and str(d.get("status", "active")) == "active"
                  and (not a.staged or any(lib.matches_any(p, lib.as_list(d.get("binds"))) for p in paths))]
         dirty = checks.unstaged_paths(root) if (a.staged and bound) else []

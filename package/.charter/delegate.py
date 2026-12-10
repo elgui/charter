@@ -627,7 +627,8 @@ def set_config(root: Path, updates: dict, message: str, trailer: str | None = No
     blob_r = subprocess.run(["git", "-C", str(root), "hash-object", "-w", "--stdin"], input=new, capture_output=True, encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="charter-level-") as td:
         env = dict(os.environ, GIT_INDEX_FILE=str(Path(td) / "index"))
-        run = lambda *a, **k: subprocess.run(["git", "-C", str(root), *a], env=env, capture_output=True, encoding="utf-8", **k)
+        def run(*a, **k):
+            return subprocess.run(["git", "-C", str(root), *a], env=env, capture_output=True, encoding="utf-8", **k)
         steps = [run("read-tree", tip), run("update-index", "--cacheinfo", f"100644,{blob_r.stdout.strip()},{rp}")]
         tree = run("write-tree")
         steps.append(tree)
