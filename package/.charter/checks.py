@@ -1881,6 +1881,7 @@ def _anchors_in(root: Path, text: str, evidence_ids: set[str], issues: bool = Fa
 REF_DEF_RE = re.compile(r"""^ {0,3}\[((?:\\.|[^\[\]\\])+)\]:[ \t]*(<[^<>]*>|[^\s<]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$""")
 # `[text][label]`, `[label][]` or `[label]`; group 3 marks an inline link, `[text](...)`
 REF_USE_RE = re.compile(r"(?<!\\)\[((?:\\.|[^\[\]\\])*)\](?:\[((?:\\.|[^\[\]\\])*)\]|(\())?")
+FENCE_RE = re.compile(r"(`{3,}|~{3,})(.*)")
 CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 
 
@@ -1889,14 +1890,19 @@ def _ref_label(label: str) -> str:
 
 
 def reference_definitions(lines: list[str]) -> dict[str, str]:
-    """Label to destination for every definition outside fenced code; the first definition of a label wins."""
+    """Label to destination for every definition outside fenced code; the first definition of a label wins. A fence
+    closes, as in CommonMark, only on a run of its own character at least as long, so a ``` inside ```` stays code."""
     out: dict[str, str] = {}
-    in_code = False
+    fence = ""   # the open fence's marker: only a run of the same character, at least as long, closes it
     for line in lines:
-        if line.strip().startswith(("```", "~~~")):
-            in_code = not in_code
+        f = FENCE_RE.match(line.strip())
+        if f and not fence:
+            fence = f.group(1)
             continue
-        m = None if in_code else REF_DEF_RE.match(line)
+        if f and f.group(1)[0] == fence[0] and len(f.group(1)) >= len(fence) and not f.group(2).strip():
+            fence = ""
+            continue
+        m = None if fence else REF_DEF_RE.match(line)
         if m:
             out.setdefault(_ref_label(m.group(1)), m.group(2))
     return out

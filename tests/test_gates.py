@@ -317,6 +317,13 @@ class ReferenceLinks(unittest.TestCase):
             with self.subTest(block=block):
                 self.assertUnanchored(f"{self.CLAIM % '[steer]'}\n\n{block}\n")
 
+    def test_a_definition_inside_a_fence_that_shows_another_fence_is_code(self):
+        # a ``` or ~~~ line inside a ```` block does not close it, so the definition shown there is not read
+        for fence, inner in (("````", "```"), ("```", "~~~")):
+            with self.subTest(fence=fence):
+                self.assertUnanchored(f"{self.CLAIM % '[steer]'}\n\n{fence}\n{inner}\n[steer]: {self.URL}\n{inner}\n{fence}\n")
+        self.assertAnchored(f"{self.CLAIM % '[steer]'}\n\n````\nshown\n`````\n\n[steer]: {self.URL}\n")
+
 
 class SessionHooks(unittest.TestCase):
     def setUp(self):
