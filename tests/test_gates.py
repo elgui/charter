@@ -324,6 +324,13 @@ class ReferenceLinks(unittest.TestCase):
                 self.assertUnanchored(f"{self.CLAIM % '[steer]'}\n\n{fence}\n{inner}\n[steer]: {self.URL}\n{inner}\n{fence}\n")
         self.assertAnchored(f"{self.CLAIM % '[steer]'}\n\n````\nshown\n`````\n\n[steer]: {self.URL}\n")
 
+    def test_a_definition_inside_an_html_comment_is_not_read(self):
+        for block in (f"<!--\n[steer]: {self.URL}\n-->", f"<!-- note\n\n[steer]: {self.URL}\n\nend -->"):
+            with self.subTest(block=block):
+                self.assertUnanchored(f"{self.CLAIM % '[steer]'}\n\n{block}\n")
+        # a comment closed on its own line leaves the definitions after it live
+        self.assertAnchored(f"{self.CLAIM % '[steer]'}\n\n<!-- a note --> <!--\nmore -->\n\n[steer]: {self.URL}\n")
+
 
 class SessionHooks(unittest.TestCase):
     def setUp(self):

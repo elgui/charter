@@ -1889,12 +1889,26 @@ def _ref_label(label: str) -> str:
     return " ".join(label.split()).casefold()
 
 
+def _comment_open_after(line: str, open_: bool) -> bool:
+    """Whether an HTML comment is still open at the end of line, given whether one was open at its start."""
+    pos = 0
+    while True:
+        j = line.find("-->" if open_ else "<!--", pos)
+        if j < 0:
+            return open_
+        pos, open_ = j + (3 if open_ else 4), not open_
+
+
 def reference_definitions(lines: list[str]) -> dict[str, str]:
     """Label to destination for every definition outside fenced code; the first definition of a label wins. A fence
     closes, as in CommonMark, only on a run of its own character at least as long, so a ``` inside ```` stays code."""
     out: dict[str, str] = {}
     fence = ""   # the open fence's marker: only a run of the same character, at least as long, closes it
+    in_comment = False   # a definition inside an HTML comment is not rendered, so it cites nothing a reader sees
     for line in lines:
+        if in_comment or (not fence and "<!--" in line):
+            in_comment = _comment_open_after(line, in_comment)
+            continue
         f = FENCE_RE.match(line.strip())
         if f and not fence:
             fence = f.group(1)
