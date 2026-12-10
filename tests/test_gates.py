@@ -328,7 +328,8 @@ class ReferenceLinks(unittest.TestCase):
         for block in (f"<!--\n[steer]: {self.URL}\n-->", f"<!-- note\n\n[steer]: {self.URL}\n\nend -->"):
             with self.subTest(block=block):
                 self.assertUnanchored(f"{self.CLAIM % '[steer]'}\n\n{block}\n")
-        # a comment closed on its own line leaves the definitions after it live
+        # a comment closed on its own line, or a `<!--` quoted in a code span, leaves the definitions after it live
+        self.assertAnchored(f"{self.CLAIM % '[steer]'} Write `<!--` to open a note.\n\n[steer]: {self.URL}\n")
         self.assertAnchored(f"{self.CLAIM % '[steer]'}\n\n<!-- a note --> <!--\nmore -->\n\n[steer]: {self.URL}\n")
 
     def test_code_spans_are_matched_by_run_length_in_linear_time(self):

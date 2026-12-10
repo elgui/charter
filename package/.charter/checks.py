@@ -1929,8 +1929,9 @@ def reference_definitions(lines: list[str]) -> dict[str, str]:
     fence = ""   # the open fence's marker: only a run of the same character, at least as long, closes it
     in_comment = False   # a definition inside an HTML comment is not rendered, so it cites nothing a reader sees
     for line in lines:
-        if in_comment or (not fence and "<!--" in line):
-            in_comment = _comment_open_after(line, in_comment)
+        # a `<!--` quoted in a code span opens nothing
+        if in_comment or (not fence and "<!--" in _without_code_spans(line)):
+            in_comment = _comment_open_after(line if in_comment else _without_code_spans(line), in_comment)
             continue
         f = FENCE_RE.match(line.strip())
         if f and not fence:
