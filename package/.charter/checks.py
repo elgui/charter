@@ -210,6 +210,53 @@ def check_size_exceptions(cfg: dict, today: str | None = None) -> list[Finding]:
     return size_exceptions(cfg, today)[2]
 
 
+def exception_slack(root: Path, cfg: dict, today: str | None = None) -> list[dict]:
+    """What the live `size_exceptions` no longer need, for the owner to paste at renewal (0.4.32, from the GSD Core
+    watch, K3). An exception's budget is its file's size on the day it was granted times 1.25 and never moves after:
+    in tele-claude, 44 exceptions carried 38,897 lines of slack and three files had shrunk under the default limit.
+    charter/config.json is the owner's, so this reports and never rewrites:
+
+    - `not_needed`: the file is at or under the limit that applies without the exception, or is gone;
+    - `tighten`: the line budget is above max(limit, ceil(current x 1.25)), printed as `to`.
+    Line budgets only; a binary file is skipped. Read by `charter config`, never at a commit and never a block."""
+    out = []
+    live, _, _ = size_exceptions(cfg, today)
+    for rp, e in live.items():
+        if "lines" not in e:
+            continue
+        budget = int(e["lines"])
+        bare = size_budget_for(root, cfg, rp, today)
+        row = {"path": rp, "lines": budget, "expires": e["expires"]}
+        if bare is None:
+            out.append({**row, "kind": "not_needed", "why": "the path is exempt from the size gate"})
+            continue
+        limits = cfg.get("limits") or {}
+        default = int(limits.get("governance_lines", 400)) if is_governance(cfg, rp) else int(limits.get("file_lines", 800))
+        try:
+            text = (root / rp).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            out.append({**row, "kind": "not_needed", "current": None, "limit": default, "why": "the file is gone"})
+            continue
+        if lib.is_binary(text):
+            continue
+        cur = lib.line_count(text)
+        if cur <= default:
+            out.append({**row, "kind": "not_needed", "current": cur, "limit": default,
+                        "why": f"the file is {cur} lines, within the {default}-line limit"})
+            continue
+        to = max(default, -(-cur * 5 // 4))
+        if budget > to:
+            out.append({**row, "kind": "tighten", "current": cur, "limit": default, "to": to})
+    return out
+
+
+def slack_line(s: dict) -> str:
+    if s["kind"] == "not_needed":
+        return f"size exception {s['path']}: not needed, {s['why']} (budget {s['lines']}, expires {s['expires']})"
+    return (f"size exception {s['path']}: tighten to {s['to']} (budget {s['lines']}, file {s['current']} lines, "
+            f"so {s['lines'] - s['to']} lines of slack; expires {s['expires']})")
+
+
 @dataclass
 class SizeBudget:
     lines: int
@@ -1244,6 +1291,41 @@ def check_vacuous_binds(decs: dict[str, dict], tracked: list[str]) -> list[Findi
                            "it guards nothing, and a `check:` over those paths can pass on files that are not there", path=d["_path"],
                            override="supersede it with `binds:` and `check:` that name the code as it is, written once that code exists"))
     return out
+
+
+def one_sided_supersessions(decs: dict[str, dict], only: str | None = None) -> list[tuple[str, str]]:
+    """(successor, predecessor) pairs where an active decision names in `supersedes:` a decision that is still active
+    and that it does not list under `amends:`. `charter rule <old> superseded --by <new>` writes `superseded_by:` on the
+    old one, and ruling the new one active writes nothing on the old, so the relation was recorded on one side only and
+    nothing said so: in tele-claude two pairs of active decisions named each other one way (0.4.32, from the GSD Core
+    watch, K1). `amends: <old>` records a partial amendment, which leaves both decisions active and cited."""
+    out = []
+    for did, d in decs.items():
+        if only is not None and did != only:
+            continue
+        if only is None and str(d.get("status", "active")) != "active":
+            continue
+        amended = set(lib.as_list(d.get("amends")))
+        for old in lib.as_list(d.get("supersedes")):
+            o = decs.get(old)
+            if (o is not None and old != did and old not in amended and str(o.get("status", "active")) == "active"
+                    and did not in lib.as_list(o.get("superseded_by"))):
+                out.append((did, old))
+    return out
+
+
+def supersession_message(new: str, old: str) -> tuple[str, str]:
+    return (f"decision `{new}` supersedes `{old}`, which is still active: the relation is recorded on one side only, so "
+            f"`{old}` is still cited, its `check:` still runs, and whatever waits on its supersession cannot tell",
+            f"the owner runs `charter rule {old} superseded --by {new}`; or, when `{new}` replaces only part of `{old}`, "
+            f"`{new}` records it as a partial amendment with `amends: {old}` (both stay active)")
+
+
+def check_supersessions(decs: dict[str, dict]) -> list[Finding]:
+    """A warning in `charter check --all` and CI for each `one_sided_supersessions` pair; not at a commit, where it
+    would repeat at every one."""
+    return [Finding("decisions", "warn", m, path=decs[new]["_path"], override=o)
+            for new, old in one_sided_supersessions(decs) for m, o in [supersession_message(new, old)]]
 
 
 def run_decision_checks(root: Path, decs: dict[str, dict], only_bound_to: list[str] | None = None) -> list[Finding]:

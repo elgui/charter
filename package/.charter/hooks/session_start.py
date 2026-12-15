@@ -77,6 +77,8 @@ def main() -> int:
                 read = [str(r) for r in lib.as_list(v.get("read")) if str(r).strip()]
                 out.append(f"  - {k}: {v.get('title', '')}" + (f" [check: {v.get('check')}]" if v.get('check') else "")
                            + (f" [read: {', '.join(read)}]" if read else ""))
+            if len(decs) > 30:   # the list stopped at 30 without a word before 0.4.32 (GSD Core watch, K1)
+                out.append(f"  +{len(decs) - 30} more: charter/decisions/INDEX.md lists every decision (`charter decisions index` rewrites it)")
             reads = [(k, str(r).strip()) for k, v in decs for r in lib.as_list(v.get("read")) if str(r).strip()]
             if reads:   # a decision names the doc that says how to follow it; every session is pointed at it (0.4.23)
                 out.append("Read before working here (named by active decisions): "

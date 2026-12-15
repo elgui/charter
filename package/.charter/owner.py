@@ -657,6 +657,10 @@ def rule(root: Path, cfg: dict, did: str, status: str, by: str | None = None, no
         live = lib.decision_index_text(lib.decisions(root))
         if live != index:   # another session's uncommitted decisions go back into its working copy of the index
             (root / ip).write_text(live, encoding="utf-8")
+    if status == "active" and rc == 0:   # the other side of `supersedes:` is a second ruling (0.4.32)
+        for new, old in checks.one_sided_supersessions(decs, only=did):
+            msg, todo = checks.supersession_message(new, old)
+            print(f"reminder: {msg}. Next: {todo}")
     return rc
 
 

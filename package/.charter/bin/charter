@@ -133,6 +133,7 @@ def _check(a, root: Path, cfg: dict, gates: set, rep) -> None:
         rep.add(*checks.check_scope_file(root, cfg))
     if "rails" in gates:
         rep.add(*rails.check(root, cfg, units, changed_set, only_changed=a.staged))
+        rep.add(*rails.check_dependencies(root, cfg, units, changed_set, only_changed=a.staged))
     if "changes" in gates:
         rep.add(*checks.check_changes(root))
         rep.add(*[f for f in checks.duplicate_ids(root) if f.gate == "changes"])
@@ -200,6 +201,7 @@ def _check(a, root: Path, cfg: dict, gates: set, rep) -> None:
         rep.add(*checks.check_decision_reads(root, decs, paths if a.staged else None))
         if not a.staged:
             rep.add(*checks.check_vacuous_binds(decs, tracked))
+            rep.add(*checks.check_supersessions(decs))
         for u in units.values():
             if str(u.get("status", "")) not in done_st and str(u.get("status", "")) not in lib.TERMINAL_STATUSES:
                 rep.add(*checks.check_unit_decisions(root, decs, u))
@@ -759,6 +761,7 @@ def _next_json(root: Path, cfg: dict, units: dict, states: dict, aid: str | None
                                          "reason": {"open_boxes": states[uid][1]["open"], "unresolved": states[uid][1]["bad"],
                                                     "ran": states[uid][1]["ran"]}} for uid in unacc],
             "unread_statuses": _unread_statuses(cfg, units),
+            "dependencies": rails.dependency_problems(units, cfg, loaded[0] if loaded is not None else None),
             "owner_waiting": len(queue)}
 
 
@@ -1105,11 +1108,16 @@ def cmd_probe(a) -> int:
 
 
 def cmd_config(a) -> int:
-    """The settings the gates read, and what in charter/config.json was not applied."""
-    cfg = lib.load_config(lib.repo_root(a.root))
+    """The settings the gates read, what in charter/config.json was not applied, and the size exceptions that could be
+    dropped or tightened (0.4.32)."""
+    root = lib.repo_root(a.root)
+    cfg = lib.load_config(root)
     print(lib.config_line(cfg))
     for m in cfg.get(lib.PROBLEMS, []):
         print(f"problem: charter/config.json: {m}")
+    # what the owner can drop or tighten at renewal; information, not a problem, so the exit code ignores it (0.4.32)
+    for s in checks.exception_slack(root, cfg, today()):
+        print(checks.slack_line(s))
     return 1 if cfg.get(lib.PROBLEMS) else 0
 
 

@@ -30,7 +30,7 @@ UNIT_KEYS = {"schema", "charter", "id", "title", "status", "path", "rail", "kind
              "acceptance_heading", "acceptance", "evidence", "log", "done_blockers", "perimeter_fit"}   # perimeter_fit: 0.4.15
 ROW_KEYS = {"line", "label", "text", "checked", "probe", "owner"}
 NEXT_KEYS = {"schema", "charter", "active", "rails", "open", "off_road", "done_without_acceptance", "owner_waiting",
-             "unread_statuses"}   # unread_statuses: 0.4.29
+             "unread_statuses", "dependencies"}   # unread_statuses: 0.4.29; dependencies: 0.4.32
 RAIL_KEYS = {"id", "title", "status", "order", "units", "groups", "line", "trails"}   # the last three: 0.4.29
 RAIL_UNIT_KEYS = {"id", "title", "status", "path", "group", "order", "boxes", "state"}
 
