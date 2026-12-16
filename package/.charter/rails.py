@@ -192,3 +192,148 @@ def synth_lines(root: Path, cfg: dict, units: dict[str, dict], state_of) -> list
     off = [(uid, u) for uid, u in units.items() if is_open(u, cfg) and not any(i in items for i in rails_of(u, rc["keys"], items))]
     L += [f"- {uid} — {u.get('title', '')} [{u.get('status')}] ({u['_path']})" for uid, u in off] or [f"- none ({f})"]
     return L + [""]
+
+
+# ---------------------------------------------------------------- depends_on (0.4.32)
+DEPENDS_KEY = "depends_on"
+
+
+def _resolver(units: dict[str, dict]):
+    """A unit is named by its id or by its file's stem, as `charter unit start` finds it."""
+    stems = {Path(str(u.get("_path", ""))).stem: uid for uid, u in units.items()}
+    return lambda ref: ref if ref in units else stems.get(ref)
+
+
+def _rings(edges: dict[str, list[str]]) -> list[list[str]]:
+    """One ring per strongly connected component of more than one unit (Tarjan, iterative): the shortest path from the
+    component's smallest id back to it. Linear in the edges, so a large backlog costs nothing."""
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    on, stack, comps = set(), [], []
+    for root in sorted(edges):
+        if root in index:
+            continue
+        work = [(root, 0)]
+        while work:
+            v, i = work.pop()
+            if i == 0:
+                index[v] = low[v] = len(index)
+                stack.append(v)
+                on.add(v)
+            nbrs = edges.get(v, [])
+            if i < len(nbrs):
+                work.append((v, i + 1))
+                w = nbrs[i]
+                if w not in index:
+                    work.append((w, 0))
+                elif w in on:
+                    low[v] = min(low[v], index[w])
+                continue
+            if low[v] == index[v]:
+                comp = []
+                while True:
+                    w = stack.pop()
+                    on.discard(w)
+                    comp.append(w)
+                    if w == v:
+                        break
+                if len(comp) > 1:
+                    comps.append(set(comp))
+            if work:
+                parent = work[-1][0]
+                low[parent] = min(low[parent], low[v])
+    rings = []
+    for comp in comps:
+        s = min(comp)
+        prev, frontier = {s: None}, [s]
+        while frontier and s not in [w for v in frontier for w in edges.get(v, [])]:
+            nxt = []
+            for v in frontier:
+                for w in edges.get(v, []):
+                    if w in comp and w not in prev:
+                        prev[w] = v
+                        nxt.append(w)
+            frontier = nxt
+        last = next(v for v in frontier if s in edges.get(v, []))
+        ring = [last]
+        while prev[ring[-1]] is not None:
+            ring.append(prev[ring[-1]])
+        rings.append(ring[::-1])
+    return sorted(rings)
+
+
+def dependency_problems(units: dict[str, dict], cfg: dict, items: dict[str, dict] | None = None,
+                        keys: list[str] | None = None) -> list[dict]:
+    """What is wrong with the open units' `depends_on:`, as records a tool reads (`charter next --json`) and
+    `check_dependencies` words. Nothing in charter read the key before 0.4.32 (BMAD v7 watch, K3): in tele-claude a unit
+    named its dependency by a short id that matched no unit, and a two-unit cycle was caught only by a reader.
+
+    - `unknown`: an open unit names an id that is no unit's id or file stem; `hint` is the one unit whose id starts
+      with it, when exactly one does;
+    - `cycle`: open units that depend on each other in a ring (`cycle` lists them, the first again at the end), so
+      none of them can start first;
+    - `later_rail`: with rails, an open unit depends on an open unit whose rail comes later on the road.
+    Warnings only: a gate that refuses on the road's structure is the owner's to add."""
+    resolve = _resolver(units)
+    open_ids = {uid for uid, u in units.items() if is_open(u, cfg)}
+    out: list[dict] = []
+    edges: dict[str, list[str]] = {}
+    for uid in sorted(open_ids):
+        u = units[uid]
+        for ref in lib.as_list(u.get(DEPENDS_KEY)):
+            ref = ref.strip()
+            target = resolve(ref)
+            if target is None:
+                near = [x for x in units if x.startswith(ref)] if ref else []
+                out.append({"kind": "unknown", "id": uid, "path": u["_path"], "depends_on": ref,
+                            "hint": near[0] if len(near) == 1 else None})
+            elif target in open_ids and target != uid:
+                edges.setdefault(uid, []).append(target)
+            elif target == uid:
+                out.append({"kind": "cycle", "id": uid, "path": u["_path"], "cycle": [uid, uid]})
+    for ring in _rings(edges):
+        out.append({"kind": "cycle", "id": ring[0], "path": units[ring[0]]["_path"], "cycle": [*ring, ring[0]]})
+    if items:
+        keys = keys or config(cfg)["keys"]
+
+        def first(uid):
+            orders = [items[r]["order"] for r in rails_of(units[uid], keys, items)
+                      if r in items and items[r]["status"] not in CLOSED and items[r]["order"] is not None]
+            return min(orders) if orders else None
+        for uid, deps in sorted(edges.items()):
+            mine = first(uid)
+            for dep in deps:
+                theirs = first(dep)
+                if mine is not None and theirs is not None and theirs > mine:
+                    out.append({"kind": "later_rail", "id": uid, "path": units[uid]["_path"], "depends_on": dep,
+                                "rail_order": mine, "dependency_rail_order": theirs})
+    return out
+
+
+def dependency_message(p: dict) -> tuple[str, str]:
+    """(message, override) for one record of `dependency_problems`."""
+    if p["kind"] == "unknown":
+        hint = f"; did you mean {p['hint']}?" if p.get("hint") else ""
+        return (f"unit {p['id']} depends on `{p['depends_on']}`, which is no unit's id or file stem{hint}",
+                f"name the unit by its full id in `{DEPENDS_KEY}:`" + (f" ({p['hint']})" if p.get("hint") else ", or remove the entry"))
+    if p["kind"] == "cycle":
+        return (f"units {' -> '.join(p['cycle'])} depend on each other in a cycle, so none of them can start first",
+                f"remove one `{DEPENDS_KEY}:` entry of the ring")
+    return (f"unit {p['id']} depends on {p['depends_on']}, whose rail comes later on the road (order {p['dependency_rail_order']} "
+            f"after {p['rail_order']})", f"move one of the two units to another rail, or drop the dependency")
+
+
+def check_dependencies(root: Path, cfg: dict, units: dict[str, dict], changed: set[str] | None = None,
+                       only_changed: bool = False) -> list[Finding]:
+    """`charter check --rails` reports `dependency_problems` as warnings, with or without charter/rails.md. With
+    `only_changed` (at commit), only the problems of a unit in the change set, so the backlog warns in `--all`."""
+    loaded = load(root, cfg)
+    items = loaded[0] if loaded is not None else None
+    out = []
+    for p in dependency_problems(units, cfg, items):
+        members = p.get("cycle") or [p["id"]]
+        if only_changed and not any(units[m]["_path"] in (changed or set()) for m in members):
+            continue
+        msg, override = dependency_message(p)
+        out.append(Finding("rails", "warn", msg, path=p["path"], override=override))
+    return out

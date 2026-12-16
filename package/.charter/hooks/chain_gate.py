@@ -82,6 +82,36 @@ def _substitutions(line: str) -> list[str]:
     return out
 
 
+def command_strings(rest: list[str]) -> list[str]:
+    """The command string a shell runs for these arguments (the words after `sh`, `bash`...), or nothing. The shell reads
+    one when an option group before the first operand holds `c` (`-c`, `-lc`, `-ec`, `-uc`), and takes it from the first
+    operand, so options may also follow the flag (`bash -c -l '...'`, `bash -c -- '...'`); `-o`/`-O` take a word. Before
+    0.4.32 only a literal `-c` token counted, so `bash -lc "charter accept x"` passed (BMAD v7 watch, K14). That old
+    reading, the word after any literal `-c`, is kept beside the new one: a candidate too many only costs a parse."""
+    out, has_c, i = [], False, 0
+    while i < len(rest):
+        w = rest[i]
+        if w == "--":
+            i += 1
+            break
+        if w in ("--rcfile", "--init-file"):
+            i += 2
+            continue
+        if w.startswith("--"):
+            i += 1
+            continue
+        if len(w) > 1 and w[0] in "-+":
+            has_c = has_c or (w[0] == "-" and "c" in w[1:])
+            i += 1 + sum(1 for ch in w[1:] if ch in "oO")
+            continue
+        break
+    if has_c and i < len(rest):
+        out.append(rest[i])
+    if "-c" in rest and rest.index("-c") + 1 < len(rest) and rest[rest.index("-c") + 1] not in out:
+        out.append(rest[rest.index("-c") + 1])
+    return out
+
+
 def accept_act(line: str, depth: int = 0) -> bool:
     """Protect the owner verb without denying a quoted mention in documentation or git messages."""
     if depth > 3:
@@ -97,9 +127,8 @@ def accept_act(line: str, depth: int = 0) -> bool:
             name, rest = os.path.basename(word), words[i + 1:]
             if name == "charter" and "accept" in rest:
                 return True
-            if name in SHELLS and "-c" in rest and rest.index("-c") + 1 < len(rest):
-                if accept_act(rest[rest.index("-c") + 1], depth + 1):
-                    return True
+            if name in SHELLS and any(accept_act(s, depth + 1) for s in command_strings(rest)):
+                return True
             if name == "eval" and accept_act(" ".join(rest), depth + 1):
                 return True
     return False
@@ -121,8 +150,8 @@ def delegate_act(line: str, depth: int = 0) -> bool:
     for words in cmds:
         for i, w in enumerate(words):
             name, rest = os.path.basename(w.strip("`")), words[i + 1:]
-            if name in SHELLS and "-c" in rest and rest.index("-c") + 1 < len(rest):
-                if delegate_act(rest[rest.index("-c") + 1], depth + 1):
+            if name in SHELLS and (strings := command_strings(rest)):
+                if any(delegate_act(s, depth + 1) for s in strings):
                     return True
             elif name == "eval" and delegate_act(" ".join(rest), depth + 1):
                 return True

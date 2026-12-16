@@ -15,8 +15,11 @@ binds: [<glob>, <glob>]
 check: <shell command that exits 0 while the decision holds>
 # expires: a date or a condition in words; a date is exclusive (the decision counts as expired from the start of that day) and must be later than `date:`
 expires: <YYYY-MM-DD or a condition in words>
-# supersedes: the id of the decision this one replaces, if any
+# supersedes: the id of the decision this one replaces, if any; the owner then rules the old one superseded
+# (`charter rule <old> superseded --by <this id>`), and until then `charter check --all` warns
 supersedes:
+# amends: the id of a decision this one changes only in part, if any; both stay active and citable
+amends:
 # superseded_by: set by the owner when this decision is superseded
 superseded_by:
 # ask: while proposed, the question the owner answers, in plain words; optional, `charter owner` shows it
