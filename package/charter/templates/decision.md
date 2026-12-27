@@ -26,6 +26,12 @@ superseded_by:
 ask:
 # recommend: while proposed, active | rejected, with the reason under ## Recommendation; optional
 recommend:
+# confidence: with recommend, how sure you are that it is right: a whole percent from 1 to 99, your own estimate; optional. The owner
+# sees it beside the recommendation, or "not stated". unverified: what you did not check; flips_if: what would change your pick;
+# one line of at most 240 characters each
+confidence:
+unverified:
+flips_if:
 # read: docs that say how to follow this decision; while it is active every session start names them, and each must exist; optional
 read: []
 # gate_paths + gate_evidence: while active, a unit whose `perimeter:` touches these globs closes only when its `## Evidence`

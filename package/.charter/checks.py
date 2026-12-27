@@ -1328,6 +1328,38 @@ def check_supersessions(decs: dict[str, dict]) -> list[Finding]:
             for new, old in one_sided_supersessions(decs) for m, o in [supersession_message(new, old)]]
 
 
+STATED_MAX = 240   # characters of `unverified:` and `flips_if:`, as tele-claude's Owner Desk takes them
+
+
+def stated_percent(value) -> int | None:
+    """`confidence:` as a whole percent from 1 to 99, or None: nobody is certain, and a word is not a number."""
+    text = str(value if value is not None else "").strip()
+    return int(text) if re.fullmatch(r"[1-9][0-9]?", text) else None
+
+
+def check_stated_confidence(records: dict[str, dict]) -> list[Finding]:
+    """A warning in `charter check --all` and CI when a proposed decision or change request states a confidence the
+    owner's queue cannot show (0.4.33). An unstated confidence is not a finding: the queue says it is not stated."""
+    out = []
+    for rid, r in records.items():
+        if str(r.get("status")) != "proposed":
+            continue
+        said = {k: str(r.get(k) or "").strip() for k in ("confidence", "unverified", "flips_if", "recommend")}
+        why = None
+        if said["confidence"] and stated_percent(said["confidence"]) is None:
+            why = f"`confidence: {said['confidence']}` is not a whole percent from 1 to 99"
+        elif said["confidence"] and not said["recommend"]:
+            why = "`confidence:` says how sure `recommend:` is, and there is no `recommend:`"
+        elif not said["confidence"] and (said["unverified"] or said["flips_if"]):
+            why = "`unverified:` and `flips_if:` go with `confidence:`, and there is none"
+        elif long := [k for k in ("unverified", "flips_if") if len(said[k]) > STATED_MAX]:
+            why = f"`{long[0]}:` is over {STATED_MAX} characters and is cut in the owner's queue"
+        if why:
+            out.append(Finding("decisions", "warn", f"`{rid}`: {why}", path=r["_path"],
+                               override="state it as `confidence: 75`, beside `recommend:`, or leave it empty"))
+    return out
+
+
 def run_decision_checks(root: Path, decs: dict[str, dict], only_bound_to: list[str] | None = None) -> list[Finding]:
     """Run each active decision's `check:` command. Non-zero exit = the decision is contradicted."""
     out: list[Finding] = []
