@@ -32,7 +32,7 @@ import rails
 
 CHARTER_BIN = ".charter/bin/charter"
 KINDS = ("decide", "do", "check")
-FIELDS = ("key", "kind", "title", "file", "line", "ask", "recommend", "options", "check", "probe", "marked", "perform", "run", "contract", "why", "because", "readiness", "acceptance")
+FIELDS = ("key", "kind", "title", "file", "line", "ask", "recommend", "options", "check", "probe", "marked", "perform", "run", "contract", "why", "because", "readiness", "acceptance", "confidence", "unverified", "flips_if")
 # `- [ ] AC-4: rows arrive — owner: check — probe: `...``: a line only the owner can close (spec §10.2 of
 # tele-claude's docs/OWNER_DESK.md). The word after `owner:` is the kind; a bare `owner:` is a check.
 OWNER_SEG_RE = lib.OWNER_SEGMENT_RE
@@ -250,6 +250,20 @@ def _accept(root, cfg, uid, ac, expected, note, trailer, dry_run):
     return _commit(root, {rp: text}, f"unit {uid}: owner accepted {ac}", trailer, dry_run)
 
 
+def stated(fields: dict, rulings: tuple[str, ...]) -> dict:
+    """The proposer's own estimate that `recommend:` is right (0.4.33): `confidence`, a whole percent 1-99, with
+    `unverified` (what it did not check) and `flips_if` (what would change the pick). All None without a usable
+    recommendation and percent; `checks.check_stated_confidence` says why. It is shown, and gates nothing."""
+    if str(fields.get("recommend") or "").strip().lower() not in rulings:
+        return {}
+    percent = checks.stated_percent(fields.get("confidence"))
+    if percent is None:
+        return {}
+    cut = checks.STATED_MAX
+    text = {k: checks.stated_text(fields.get(k)) for k in ("unverified", "flips_if")}
+    return {"confidence": percent, **{k: (v if len(v) <= cut else v[:cut - 1].rstrip() + "…") or None for k, v in text.items()}}
+
+
 def queue(root: Path, cfg: dict, units: dict[str, dict], states: dict[str, str]) -> list[dict]:
     """What waits on the owner, in the order `charter next` prints it. `states` maps a unit id to its state
     (`_unit_state` in the CLI); a finished unit is accepted, closed or done before charter."""
@@ -287,7 +301,7 @@ def queue(root: Path, cfg: dict, units: dict[str, dict], states: dict[str, str])
                            why=_paragraph(_read(root, v["_path"]), "Recommendation"),
                            because=_paragraph(_read(root, v["_path"]), "Because"),
                            options=_options(root, "rule", k, ("active", "rejected"), {"active": "adopt it", "rejected": "reject it"}),
-                           check=str(v.get("check") or "") or None,
+                           check=str(v.get("check") or "") or None, **stated(v, DECISION_RULINGS),
                            readiness=proposal_readiness(root, v["_path"]),
                            perform=perform_argv(root, "rule", k, "{answer}")))
     for k, v in lib.change_requests(root).items():
@@ -298,7 +312,7 @@ def queue(root: Path, cfg: dict, units: dict[str, dict], states: dict[str, str])
                            recommend=str(v.get("recommend") or "").strip().lower() if str(v.get("recommend") or "").strip().lower() in CHANGE_RULINGS else None,
                            why=_paragraph(_read(root, v["_path"]), "Recommendation"),
                            because=_paragraph(_read(root, v["_path"]), "Why it is outside the scope"),
-                           options=_options(root, "approve", k, CHANGE_RULINGS, {}),
+                           options=_options(root, "approve", k, CHANGE_RULINGS, {}), **stated(v, CHANGE_RULINGS),
                            readiness=proposal_readiness(root, v["_path"]),
                            perform=perform_argv(root, "approve", k, "{answer}")))
     staged = [x for x in lib.git(root, "diff", "--cached", "--name-only", "--no-renames", "-z").stdout.split("\0") if x]
@@ -417,7 +431,8 @@ def human(rep: dict) -> str:
             if i["run"]:
                 L.append(run_lines(i).lstrip("\n"))
             if i["recommend"]:
-                L.append(f"    recommended: {i['recommend']}")
+                L.append(f"    recommended: {i['recommend']}" + (f", {i['confidence']}% sure (the proposer's own estimate)" if i["confidence"] else ""))
+                L += [f"    {said}: {i[k]}" for k, said in (("unverified", "not checked"), ("flips_if", "would change it")) if i[k]]
             if i["check"]:
                 L.append(f"    check (not run): {i['check']}")
             if i["probe"]:

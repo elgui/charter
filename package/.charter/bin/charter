@@ -201,7 +201,7 @@ def _check(a, root: Path, cfg: dict, gates: set, rep) -> None:
         rep.add(*checks.check_decision_reads(root, decs, paths if a.staged else None))
         if not a.staged:
             rep.add(*checks.check_vacuous_binds(decs, tracked))
-            rep.add(*checks.check_supersessions(decs))
+            rep.add(*checks.check_supersessions(decs), *checks.check_stated_confidence(decs, ownerq.DECISION_RULINGS), *checks.check_stated_confidence(lib.change_requests(root), ownerq.CHANGE_RULINGS))
         for u in units.values():
             if str(u.get("status", "")) not in done_st and str(u.get("status", "")) not in lib.TERMINAL_STATUSES:
                 rep.add(*checks.check_unit_decisions(root, decs, u))

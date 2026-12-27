@@ -1328,6 +1328,45 @@ def check_supersessions(decs: dict[str, dict]) -> list[Finding]:
             for new, old in one_sided_supersessions(decs) for m, o in [supersession_message(new, old)]]
 
 
+STATED_MAX = 240   # characters of `unverified:` and `flips_if:`, as tele-claude's Owner Desk takes them
+
+
+def stated_percent(value) -> int | None:
+    """`confidence:` as a whole percent from 1 to 99, or None: nobody is certain, and a word is not a number."""
+    text = str(value if value is not None else "").strip()
+    return int(text) if re.fullmatch(r"[1-9][0-9]?", text) else None
+
+
+def stated_text(value) -> str:
+    """One line of printable text: an escape sequence in a proposal must not act on the owner's terminal."""
+    return "".join(c for c in " ".join(str(value or "").split()) if c.isprintable())
+
+
+def check_stated_confidence(records: dict[str, dict], rulings: tuple[str, ...]) -> list[Finding]:
+    """A warning in `charter check --all` and CI when a proposed decision or change request states a confidence the
+    owner's queue cannot show (0.4.33). An unstated confidence is not a finding."""
+    out = []
+    for rid, r in records.items():
+        if str(r.get("status")) != "proposed":
+            continue
+        said = {k: stated_text(r.get(k)) for k in ("confidence", "unverified", "flips_if")}
+        # judged on the values as written, as `owner.stated` reads them; `said` is what may be printed
+        given, pick = str(r.get("confidence") or "").strip(), str(r.get("recommend") or "").strip().lower()
+        why = None
+        if given and stated_percent(given) is None:
+            why = f"`confidence: {said['confidence'][:40]}` is not a whole percent from 1 to 99"
+        elif given and pick not in rulings:
+            why = f"`confidence:` says how sure `recommend:` is, and `recommend:` is not one of {', '.join(rulings)}"
+        elif not given and (said["unverified"] or said["flips_if"]):
+            why = "`unverified:` and `flips_if:` go with `confidence:`, and there is none"
+        elif long := [k for k in ("unverified", "flips_if") if len(said[k]) > STATED_MAX]:
+            why = f"`{long[0]}:` is over {STATED_MAX} characters and is cut in the owner's queue"
+        if why:
+            out.append(Finding("decisions", "warn", f"`{rid}`: {why}", path=r["_path"],
+                               override="state it as `confidence: 75`, beside `recommend:`, or leave it empty"))
+    return out
+
+
 def run_decision_checks(root: Path, decs: dict[str, dict], only_bound_to: list[str] | None = None) -> list[Finding]:
     """Run each active decision's `check:` command. Non-zero exit = the decision is contradicted."""
     out: list[Finding] = []
