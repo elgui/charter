@@ -110,6 +110,7 @@ class StatedConfidence(unittest.TestCase):
         for extra in ("recommend: active\nconfidence: 0\n", "recommend: active\nconfidence: 100\n",
                       "recommend: active\nconfidence: high\n", "recommend: active\nconfidence: 7.5\n", "confidence: 75\n",
                       "recommend: approved\nconfidence: 75\n",
+                      "recommend: active\nconfidence: 7\x1b5\n", "recommend: act\x1bive\nconfidence: 75\n",   # the check reads what the queue reads
                       "recommend: active\nunverified: Something.\n"):
             with self.subTest(extra):
                 self.write(extra)

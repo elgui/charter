@@ -1349,13 +1349,15 @@ def check_stated_confidence(records: dict[str, dict], rulings: tuple[str, ...]) 
     for rid, r in records.items():
         if str(r.get("status")) != "proposed":
             continue
-        said = {k: stated_text(r.get(k)) for k in ("confidence", "unverified", "flips_if", "recommend")}
+        said = {k: stated_text(r.get(k)) for k in ("confidence", "unverified", "flips_if")}
+        # judged on the values as written, as `owner.stated` reads them; `said` is what may be printed
+        given, pick = str(r.get("confidence") or "").strip(), str(r.get("recommend") or "").strip().lower()
         why = None
-        if said["confidence"] and stated_percent(said["confidence"]) is None:
+        if given and stated_percent(given) is None:
             why = f"`confidence: {said['confidence'][:40]}` is not a whole percent from 1 to 99"
-        elif said["confidence"] and said["recommend"].lower() not in rulings:
+        elif given and pick not in rulings:
             why = f"`confidence:` says how sure `recommend:` is, and `recommend:` is not one of {', '.join(rulings)}"
-        elif not said["confidence"] and (said["unverified"] or said["flips_if"]):
+        elif not given and (said["unverified"] or said["flips_if"]):
             why = "`unverified:` and `flips_if:` go with `confidence:`, and there is none"
         elif long := [k for k in ("unverified", "flips_if") if len(said[k]) > STATED_MAX]:
             why = f"`{long[0]}:` is over {STATED_MAX} characters and is cut in the owner's queue"
