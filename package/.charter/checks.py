@@ -1337,19 +1337,24 @@ def stated_percent(value) -> int | None:
     return int(text) if re.fullmatch(r"[1-9][0-9]?", text) else None
 
 
-def check_stated_confidence(records: dict[str, dict]) -> list[Finding]:
+def stated_text(value) -> str:
+    """One line of printable text: an escape sequence in a proposal must not act on the owner's terminal."""
+    return "".join(c for c in " ".join(str(value or "").split()) if c.isprintable())
+
+
+def check_stated_confidence(records: dict[str, dict], rulings: tuple[str, ...]) -> list[Finding]:
     """A warning in `charter check --all` and CI when a proposed decision or change request states a confidence the
-    owner's queue cannot show (0.4.33). An unstated confidence is not a finding: the queue says it is not stated."""
+    owner's queue cannot show (0.4.33). An unstated confidence is not a finding."""
     out = []
     for rid, r in records.items():
         if str(r.get("status")) != "proposed":
             continue
-        said = {k: str(r.get(k) or "").strip() for k in ("confidence", "unverified", "flips_if", "recommend")}
+        said = {k: stated_text(r.get(k)) for k in ("confidence", "unverified", "flips_if", "recommend")}
         why = None
         if said["confidence"] and stated_percent(said["confidence"]) is None:
-            why = f"`confidence: {said['confidence']}` is not a whole percent from 1 to 99"
-        elif said["confidence"] and not said["recommend"]:
-            why = "`confidence:` says how sure `recommend:` is, and there is no `recommend:`"
+            why = f"`confidence: {said['confidence'][:40]}` is not a whole percent from 1 to 99"
+        elif said["confidence"] and said["recommend"].lower() not in rulings:
+            why = f"`confidence:` says how sure `recommend:` is, and `recommend:` is not one of {', '.join(rulings)}"
         elif not said["confidence"] and (said["unverified"] or said["flips_if"]):
             why = "`unverified:` and `flips_if:` go with `confidence:`, and there is none"
         elif long := [k for k in ("unverified", "flips_if") if len(said[k]) > STATED_MAX]:

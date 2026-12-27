@@ -9,7 +9,7 @@ paths: [<globs this change may touch>]
 ask:
 recommend:
 # confidence: with recommend, how sure you are that it is right: a whole percent from 1 to 99, your own estimate; optional. The owner
-# sees it beside the recommendation, or "not stated". unverified: what you did not check; flips_if: what would change your pick;
+# sees it beside the recommendation. unverified: what you did not check; flips_if: what would change your pick;
 # one line of at most 240 characters each
 confidence:
 unverified:

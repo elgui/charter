@@ -260,7 +260,7 @@ def stated(fields: dict, rulings: tuple[str, ...]) -> dict:
     if percent is None:
         return {}
     cut = checks.STATED_MAX
-    text = {k: " ".join(str(fields.get(k) or "").split()) for k in ("unverified", "flips_if")}
+    text = {k: checks.stated_text(fields.get(k)) for k in ("unverified", "flips_if")}
     return {"confidence": percent, **{k: (v if len(v) <= cut else v[:cut - 1].rstrip() + "…") or None for k, v in text.items()}}
 
 

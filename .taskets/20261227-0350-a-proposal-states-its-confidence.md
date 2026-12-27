@@ -25,8 +25,9 @@ The owner asked, in tele-claude on 2026-12-27, for a clear confidence on every s
 ## Log
 
 - 2026-12-27 filed and built by the 0.4.33 session
+- 2026-12-27 an independent review (codex) found five things, all confirmed and fixed: a change request could hide a decision of the same id from the check, a recommendation of the wrong kind passed in silence, an escape sequence reached the terminal, the upgrade note promised words the text view does not print, and a test helper passed when the check had crashed
 
 ## Evidence
 
-- `$ cd tests && python3 -B -m unittest test_stated_confidence_0_4_33` → exit 0; against the 0.4.32 package (7abd3d0) all 5 tests fail
+- `$ cd tests && python3 -B -m unittest test_stated_confidence_0_4_33` → exit 0; against the 0.4.32 package (7abd3d0) all 5 tests of the first version fail
 - the 59 modules of the suite in `AGENTS.md`, run one process each, four at a time: all exit 0 (2026-12-27)

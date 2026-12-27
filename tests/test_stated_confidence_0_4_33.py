@@ -63,7 +63,10 @@ class StatedConfidence(unittest.TestCase):
 
     def findings(self):
         r = charter(self.root, "check", "--all")
-        return [l for l in (r.stdout + r.stderr).splitlines() if "confidence" in l and "charter/decisions" in l]
+        out = r.stdout + r.stderr
+        self.assertEqual(r.returncode, 0, out)
+        self.assertIn("charter check: 0 blocking", out)      # it ran to its end, so silence means no finding
+        return [l for l in out.splitlines() if "confidence:`" in l or "confidence: " in l]
 
     def test_the_queue_carries_what_the_proposal_states(self):
         self.write("recommend: active\nconfidence: 75\nunverified: The price of a replica.\nflips_if: Records stay under 1 GB.\n")
@@ -78,6 +81,24 @@ class StatedConfidence(unittest.TestCase):
     def test_a_change_request_states_it_too(self):
         self.write("recommend: approved\nconfidence: 60\n", change=True)
         self.assertEqual(self.said("change:extra"), (60, None, None))
+        self.assertEqual(self.findings(), [])
+        self.write("recommend: active\nconfidence: 60\n", change=True)      # a decision's ruling, not a change's
+        self.assertEqual(self.said("change:extra"), (None, None, None))
+        self.assertEqual(len(self.findings()), 1)
+
+    def test_a_change_request_with_the_same_id_hides_nothing(self):
+        self.write("recommend: active\nconfidence: 100\n")
+        p = self.root / "charter" / "changes" / "pick-db.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(CHANGE.format(extra="").replace("id: extra", "id: pick-db").replace("status: proposed", "status: rejected"), encoding="utf-8")
+        self.assertEqual(len(self.findings()), 1)
+
+    def test_an_escape_sequence_does_not_reach_the_terminal(self):
+        self.write("recommend: active\nconfidence: 75\nunverified: The\x1b[2K price.\n")
+        self.assertEqual(self.said()[1], "The[2K price.")
+        self.assertNotIn("\x1b", charter(self.root, "owner").stdout)
+        self.write("recommend: active\nconfidence: \x1b[1A9000\n")
+        self.assertNotIn("\x1b", self.findings()[0])
 
     def test_an_unstated_confidence_is_null_and_no_finding(self):
         self.write("recommend: active\nconfidence:\nunverified:\nflips_if:\n")
@@ -88,12 +109,12 @@ class StatedConfidence(unittest.TestCase):
     def test_what_the_queue_cannot_show_is_null_and_a_warning(self):
         for extra in ("recommend: active\nconfidence: 0\n", "recommend: active\nconfidence: 100\n",
                       "recommend: active\nconfidence: high\n", "recommend: active\nconfidence: 7.5\n", "confidence: 75\n",
+                      "recommend: approved\nconfidence: 75\n",
                       "recommend: active\nunverified: Something.\n"):
             with self.subTest(extra):
                 self.write(extra)
                 self.assertEqual(self.said(), (None, None, None))
                 self.assertEqual(len(self.findings()), 1)
-                self.assertEqual(charter(self.root, "check", "--all").returncode, 0)
 
     def test_a_long_line_is_cut_and_a_ruled_decision_is_history(self):
         self.write("recommend: active\nconfidence: 75\nunverified: " + "x" * 300 + "\n")
