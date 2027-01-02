@@ -1,10 +1,11 @@
 ---
 id: 20270101-1950-the-delegate-asks-the-desk-before-it-merges
 title: "The owner's delegate asks the owner's desk before it merges, and on a no the merge is the owner's with the delegate's verdict"
-status: next
+status: done
 priority: p1
 created: 2027-01-01
-updated: 2027-01-01
+updated: 2027-01-02
+done: 2027-01-02
 category: feature
 tags: [charter, delegate, merges]
 origin: tele-claude unit 20261231-1501-od02-the-delegate-asks-the-desk-before-it-merges
@@ -59,15 +60,29 @@ perimeter: [bin/charter-delegate, tests/test_delegate_watcher.py, docs/design/ow
 
 ## Acceptance
 
-- [ ] AC-1: a no of the desk stops the merge after the judge said yes, files one named act with both reasons, counts "on the desk already" as filed, and is settled as judged by `owner-desk` — probe: `cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_no`
-- [ ] AC-2: no answer waits for the next run without paying the judge again for the same head, and is handed back after 30 minutes — probe: `cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_no_answer`
-- [ ] AC-3: a yes merges as today — probe: `cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_yes`
-- [ ] AC-4: a machine without the setting is not changed — probe: `cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_no_desk`
-- [ ] AC-5: (guard) the delegate's other tests pass — probe: `cd tests && printf '%s\n' test_delegate_watcher test_delegate_0_4_14 | xargs -n 1 -P 2 python3 -B -m unittest`
-- [ ] AC-6: the design document names the setting — probe: `grep -q CHARTER_DELEGATE_DESK docs/design/owner-delegate.md`
+- [x] AC-1: a no of the desk stops the merge after the judge said yes, files one named act with both reasons, counts "on the desk already" as filed, and is settled as judged by `owner-desk` — probe: `cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_no`
+- [x] AC-2: no answer waits for the next run without paying the judge again for the same head, and is handed back after 30 minutes — probe: `cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_no_answer`
+- [x] AC-3: a yes merges as today — probe: `cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_yes`
+- [x] AC-4: a machine without the setting is not changed — probe: `cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_no_desk`
+- [x] AC-5: (guard) the delegate's other tests pass — probe: `cd tests && printf '%s\n' test_delegate_watcher test_delegate_0_4_14 | xargs -n 1 -P 2 python3 -B -m unittest`
+- [x] AC-6: the design document names the setting — probe: `grep -q CHARTER_DELEGATE_DESK docs/design/owner-delegate.md`
 
 ## Evidence
+
+- AC-1 to AC-4, AC-6: each probe as written, exit 0 (2027-01-02, code of 18758a3)
+- AC-5: 46 and 69 tests, OK, with `GIT_AUTHOR_*` and `GIT_COMMITTER_*` taken out of the environment. With the identity that an automated run sets there, `test_commit_is_the_delegates_with_the_owner_as_author` fails, and it fails the same way on the base d08b73e: it expects git's configured author
+- against the desk's own code, by hand: `may_merge` on the real desk (read only) gave a yes for charter and leCRM, and no answer for a store it could not read. `file_merge` on a scratch store (`TELE_CLAUDE_ROOT=<scratch>`) filed one act, took the second filing as filed, and reported the refusal of a merged pull request. Nothing was filed on the real desk
+- `$ PYTHONPATH=services python3 -m checker --workspace /home/gui/Projects/.worktrees/home_gui_Projects_charter/auto--one-door-delegate-20270102 --tasket 20270101-1950-the-delegate-asks-the-desk-before-it-merges --base-ref d08b73e85921c602d3e1c5ee10c6064616cbb0ae --author ga-20270102-c3189a@automator.invalid --branch auto/one-door-delegate-20270102 --probe-timeout 900 --total-timeout 3600 --exclude-prefix .automation-progress- --exclude-prefix automation-report- --supervisor-author close@automator.invalid` → pass (level 3)
+- checker checker/4 passed HEAD 38c0c707dc1f3e91a3c55918abb97612ab3c5185; the step's commits: 18758a3fde3d, 38c0c707dc1f
+- `$ cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_no` → exit 0
+- `$ cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_no_answer` → exit 0
+- `$ cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_yes` → exit 0
+- `$ cd tests && python3 -B -m unittest test_delegate_watcher.DeskAnswers.test_no_desk` → exit 0
+- `$ cd tests && printf '%s\n' test_delegate_watcher test_delegate_0_4_14 | xargs -n 1 -P 2 python3 -B -m unittest` → exit 0
+- `$ grep -q CHARTER_DELEGATE_DESK docs/design/owner-delegate.md` → exit 0
 
 ## Log
 
 - 2027-01-01: written from tele-claude unit `20261231-1501-od02`, so that a run can take it in the repository that holds the code (asked by Gui). The cron line and tele-claude's own texts stay in that unit.
+- 2027-01-02: built. Two choices the text left open: the act names the project's main checkout, since a worktree that asked can be gone before the click; and when the act is filed, the phone message names it in place of the `gh pr merge` line.
+- 2027-01-02: closed by automation run `ga-20270102-c3189a` (step 1): pass (level 3): commits 18758a3fde3d, 38c0c707dc1f.
