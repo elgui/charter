@@ -819,8 +819,9 @@ def handle(wt: Path, plan: dict, item: dict, dry: bool, use_judge: bool, cap: li
                else f"GitHub did not give {plan.get('slug')}'s default merge method"]
     if why:
         return hand_back(wt, plan, item, "; ".join(why), "rules", dry)
-    # a request that waits for the desk is judged once per head, even when a comment or the PR's text changed meanwhile
-    v = judge("merge", data, use_judge, item["id"], dry, same=data["head"] if DESK else "")
+    # a request that waits for the desk is judged once per head, even when a comment or the PR's text changed meanwhile. The
+    # diff counts too: the same head can show another one once the main line has moved, and nobody has read that
+    v = judge("merge", data, use_judge, item["id"], dry, same=f"{data['head']}\0{data['diff']}" if DESK else "")
     if v["decision"] != "commit":
         return hand_back(wt, plan, item, v["reason"], v["by"], dry)
     if DESK:   # asked last, and only about a merge the rules and the judge allow

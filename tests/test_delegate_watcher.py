@@ -73,7 +73,7 @@ FAKE_GH = textwrap.dedent('''\
         files = [f["path"] for f in pr.get("files") or []]
         if os.environ.get("FAKE_GH_DIFF") == "short":
             files = files[:-1]
-        print("\\n".join(f"diff --git a/{f} b/{f}" for f in files))
+        print("\\n".join(f"diff --git a/{f} b/{f}" for f in files) + os.environ.get("FAKE_GH_DIFF_MORE", ""))
     elif a[:2] == ["repo", "view"]:
         print(os.environ.get("FAKE_GH_METHOD", "SQUASH"))
     elif a[:2] == ["pr", "merge"]:
@@ -759,6 +759,16 @@ class DeskAnswers(Stubbed):
         self.assertIn("the desk gave no answer", filed[0][-1])
         self.assertIn(new[:10], filed[0][-1])
         self.assertEqual(self.merged(), [])
+
+    def test_no_answer_and_another_diff_at_the_same_head_is_judged_again(self):
+        """The main line moved while the request waited: the verdict was given on a diff that is no longer the one shown."""
+        mid = self.merge(env=self.desk_env(1))
+        self.watch(**self.desk_env(1))
+        self.assertEqual(len(self.judged()), 1)
+        self.watch(**self.desk_env(0, FAKE_GH_DIFF_MORE="\n+drop table people", FAKE_VERDICT=(
+            '{"decision": "escalate", "reason": "it drops a table", "probes_safe": false, "concerns": []}')))
+        self.assertEqual(len(self.judged()), 2)
+        self.assertEqual((self.merged(), self.verdict(mid)["by"]), ([], "claude-sonnet-test"))
 
     def test_no_answer_then_a_yes_merges_on_the_verdict_it_has(self):
         mid = self.merge(env=self.desk_env(1))

@@ -107,7 +107,7 @@ The owner ruled on 2026-12-31 that whoever merges without him asks his desk firs
 | exit 3, a no, with its reason on one line | files the merge on the desk and hands the request back (`desk_keeps` in `bin/charter-delegate`) |
 | any other exit, a command that is missing or fails, no end within 30 seconds (`DESK_ASK_S`) | leaves the request for the next run; once the request is 30 minutes old (`PENDING_GRACE_S`), does as for a no, with "the desk gave no answer" as the reason (`may_merge`, `handle` in `bin/charter-delegate`) |
 
-**The judge is paid once per head.** While a request waits for the desk, its verdict is kept for the pull request's head commit, so a comment or an edited description does not buy a second one. A new head is judged again (`same` of `judge` in `bin/charter-delegate`).
+**The judge is paid once per head.** While a request waits for the desk, its verdict is kept for the pull request's head commit, so a comment or an edited description does not buy a second one. A new head is judged again, and so is the same head when its diff changed because the main line moved (`same` of `judge` in `bin/charter-delegate`).
 
 **What is filed.** `owner ask do --act merge --pr <n> --checkout <checkout> --because L4`, with the judge's verdict, the commit it read and the desk's reason in the details. It names the project's main checkout, since the worktree that asked may be gone before the owner clicks. The desk keeps one act per pull request: its refusal "it is on the desk already, as oa-…" counts as filed (`file_merge` in `bin/charter-delegate`). The owner's message then names the act in place of his line. When the filing fails for another reason, he gets the usual message with his line.
 
