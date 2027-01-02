@@ -93,6 +93,28 @@ A merge is delegated at `open` only, and only when all of these hold (`check_pr`
 
 A request whose checks still run, or whose merge state GitHub has not computed yet, is looked at again on each run and handed back only after 30 minutes (`PENDING_GRACE_S` in `bin/charter-delegate`).
 
+### The owner's desk is asked last
+
+The owner ruled on 2026-12-31 that whoever merges without him asks his desk first (tele-claude decision `one-door-for-merges`, `~/Projects/tele-claude/charter/decisions/one-door-for-merges.md`). The delegate knows none of the desk's positions or dates: it asks, and reads yes or no.
+
+**The setting.** `CHARTER_DELEGATE_DESK` is the path of the desk's `owner` command, set on the watcher's cron line. It belongs to the machine and not to a project. Where it is empty or not set there is no desk, and merges go as described above (`DESK` in `bin/charter-delegate`).
+
+**The question.** After the rules and the judge have agreed, and just before `gh pr merge`, the watcher runs `owner autopilot may-land merge --root <checkout>` (`may_merge` in `bin/charter-delegate`). When the rules or the judge refuse, the desk is not asked. A dry run asks too, and files and records nothing.
+
+| The desk | What the delegate does |
+|---|---|
+| exit 0, a yes | merges (`handle` in `bin/charter-delegate`) |
+| exit 3, a no, with its reason on one line | files the merge on the desk and hands the request back (`desk_keeps` in `bin/charter-delegate`) |
+| any other exit, a command that is missing or fails, no end within 30 seconds (`DESK_ASK_S`) | leaves the request for the next run; once the request is 30 minutes old (`PENDING_GRACE_S`), does as for a no, with "the desk gave no answer" as the reason (`may_merge`, `handle` in `bin/charter-delegate`) |
+
+**The judge is paid once per head.** While a request waits for the desk, its verdict is kept for the pull request's head commit, so a comment or an edited description does not buy a second one. A new head is judged again (`same` of `judge` in `bin/charter-delegate`).
+
+**What is filed.** `owner ask do --act merge --pr <n> --checkout <checkout> --because L4`, with the judge's verdict, the commit it read and the desk's reason in the details. It names the project's main checkout, since the worktree that asked may be gone before the owner clicks. The desk keeps one act per pull request: its refusal "it is on the desk already, as oa-…" counts as filed (`file_merge` in `bin/charter-delegate`). The owner's message then names the act in place of his line. When the filing fails for another reason, he gets the usual message with his line.
+
+**The mark.** The request is settled as `escalated` with `owner-desk` as the judge (`DESK_BY` in `bin/charter-delegate`), also when the filing failed. `charter handover --merge <n> --wait` then prints "judged by owner-desk" and exits 3, and a road loop reads that exact word to tell the desk's no from a refusal of the change. The ledger line carries the same word, the reason and the act's id (`ask`), and the digest gives the reason, which starts with "the desk's no" or "the desk gave no answer".
+
+### The line that undoes a merge
+
 The ledger and the digest give a merge the revert line its method needs: `-m 1` for a merge commit, a plain revert for a squash, a revert PR for a rebase. The merge's commit is the one GitHub gives, never the PR's head; when GitHub gives none, the revert line says how to look it up (`revert_line`, `handle` in `bin/charter-delegate`).
 
 ## Infrastructure
@@ -117,4 +139,4 @@ What remains open, by kind:
 
 ## Tests
 
-`tests/test_delegate_0_4_14.py` (the package: levels, kinds, handover, the delegate's acts, the edit gate, the hook, `fleet --levels`, and `Review20261013`, the review's findings turned around) and `tests/test_delegate_watcher.py` (the watcher, with a stub judge and a stub `gh` that plays GitHub).
+`tests/test_delegate_0_4_14.py` (the package: levels, kinds, handover, the delegate's acts, the edit gate, the hook, `fleet --levels`, and `Review20261013`, the review's findings turned around) and `tests/test_delegate_watcher.py` (the watcher, with a stub judge and a stub `gh` that plays GitHub; `DeskAnswers` adds a stub desk).

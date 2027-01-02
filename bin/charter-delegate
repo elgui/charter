@@ -13,7 +13,9 @@ default branch, asks this checkout's own engine for its plan (`charter delegate 
 each item the level delegates: checks the rules, asks the judge (Claude Sonnet, no tools, no settings, no CLAUDE.md, a
 budget cap), reruns the probes of an `— owner: check` close, checks a pull request on GitHub, then acts through that
 engine (`charter delegate commit|perform|settle`) or `gh pr merge`, or hands the item back with its reason and pushes the
-owner one message. Items at a level that delegates nothing are left alone.
+owner one message. Items at a level that delegates nothing are left alone. On a machine with an owner's desk
+(`CHARTER_DELEGATE_DESK`, the path of its `owner` command) it asks the desk last, just before a merge, and a merge the
+desk does not allow is filed there for the owner.
 
 Nothing it runs comes from the project: the engine is this checkout's, git runs with no hook, filter, textconv or
 fsmonitor of the project's config, and git, gh and claude are named by absolute path (review of 2026-10-13, item 3).
@@ -57,6 +59,10 @@ def _first(*paths) -> str | None:
 GIT = _first("/usr/bin/git", "/bin/git", "/usr/local/bin/git") or "git"
 GH = os.environ.get("CHARTER_DELEGATE_GH") or _first("/usr/bin/gh", "/usr/local/bin/gh") or "gh"
 CLAUDE = os.environ.get("CHARTER_DELEGATE_CLAUDE") or _first(HOME / ".local" / "bin" / "claude", "/usr/local/bin/claude") or "claude"
+# the `owner` command of this machine's owner desk, asked just before a merge; empty: this machine has no desk
+DESK = os.environ.get("CHARTER_DELEGATE_DESK", "")
+DESK_BY = "owner-desk"   # the verdict's `by` when the desk stopped the merge: a road loop reads this very word
+DESK_ASK_S, DESK_FILE_S = 30, 120   # seconds for its answer, and for filing (the desk then reads GitHub itself)
 SAFE_PATH = "/usr/local/bin:/usr/bin:/bin"   # what the engine and git find: no directory a session writes to
 MODEL = os.environ.get("CHARTER_DELEGATE_MODEL", "sonnet")
 BUDGET_USD = os.environ.get("CHARTER_DELEGATE_BUDGET_USD", "0.50")
@@ -300,18 +306,19 @@ def neutral() -> Path:
     return d
 
 
-def judge(kind: str, payload: dict, use_judge: bool = True, item_id: str = "", dry: bool = False) -> dict:
+def judge(kind: str, payload: dict, use_judge: bool = True, item_id: str = "", dry: bool = False, same: str = "") -> dict:
     """Claude Sonnet's verdict on one act: no tools, no settings, no CLAUDE.md (`--safe-mode`), a budget cap, from a
     neutral directory. Any failure is an escalation, never a commit; so is a payload over JUDGE_CAP, which is never cut
     (review of 2026-10-13, item 6). A verdict is kept per item and payload, so an act that must wait for its next run
-    does not ask again; a dry run keeps none, since a session may run one, with a judge of its own choosing."""
+    does not ask again; a dry run keeps none, since a session may run one, with a judge of its own choosing. `same`, when
+    given, is what the verdict is kept for in place of the whole payload."""
     if not use_judge:
         return {"decision": "escalate", "reason": "the judge was not asked (--no-judge)", "probes_safe": False, "concerns": [], "by": "rules"}
     body = json.dumps(payload, ensure_ascii=False, indent=1)
     if len(body) > JUDGE_CAP:
         return {"decision": "escalate", "reason": f"the payload is {len(body)} characters, over the {JUDGE_CAP} the judge reads whole: "
                 "the owner reads it", "probes_safe": False, "concerns": [], "by": "rules"}
-    digest = hashlib.sha256((kind + "\0" + body).encode()).hexdigest()
+    digest = hashlib.sha256((kind + "\0" + (same or body)).encode()).hexdigest()
     memo = STATE / "judged" / f"{re.sub(r'[^0-9a-z]', '', item_id)}.json"
     seen = read_json(memo) if item_id else None
     if seen and seen.get("digest") == digest and isinstance(seen.get("verdict"), dict):
@@ -559,6 +566,65 @@ def merge_method(item: dict, slug: str) -> str | None:
     return {"MERGE": "merge", "SQUASH": "squash", "REBASE": "rebase"}.get(r.stdout.strip()) if r.returncode == 0 else None
 
 
+# ---------------------------------------------------------------- the owner's desk
+
+def desk(*args: str, timeout: int) -> subprocess.CompletedProcess | None:
+    """One call of the desk's `owner` command; None when it could not run or did not end in time."""
+    try:
+        return subprocess.run([str(Path(DESK).expanduser()), *args], capture_output=True, encoding="utf-8", errors="replace",
+                              stdin=subprocess.DEVNULL, cwd=str(neutral()), env=clean_env(PATH=SAFE_PATH), timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"the desk's command {args[0]} did not run to its end: {type(e).__name__}")
+        return None
+
+
+def may_merge(wt: Path) -> tuple[bool | None, str]:
+    """Whether the desk lets a merge happen in this project without the owner, and its reason when it does not. Exit 0 is
+    its yes and 3 its no; anything else is no answer (None), which is never a yes."""
+    r = desk("autopilot", "may-land", "merge", "--root", str(wt), timeout=DESK_ASK_S)
+    if r is not None and r.returncode == 0:
+        return True, ""
+    if r is not None and r.returncode == 3:
+        return False, "the desk's no: " + (" ".join(r.stdout.split()).removeprefix("no: ")[:600] or "it gave no reason")
+    if r is not None:
+        log(f"{wt}: the desk exits {r.returncode}: {(r.stderr or r.stdout).strip()[-300:]}")
+    return None, "the desk gave no answer"
+
+
+def file_merge(wt: Path, plan: dict, item: dict, data: dict, verdict: dict, why: str) -> tuple[bool, str]:
+    """File the merge on the desk as an act the owner clicks: (True, its id there) or (False, why it is not filed). The
+    desk keeps one act per pull request and refuses a second, which counts as filed. The act names the main checkout,
+    since the worktree that asked may be gone before the owner clicks."""
+    common = Path(plan.get("project") or "")
+    checkout = common.parent if common.name == ".git" else wt
+    title = " ".join(f"Merge pull request #{item['pr']} of {checkout.name}: {data.get('title') or ''}".split())[:100]
+    details = (f"Charter's delegate was asked to merge this pull request. Its own check agreed, and the merge is left to you.\n\n"
+               f"**The delegate's verdict:** {verdict['by']} read commit {data['head'][:10]} and would merge it. {verdict['reason'][:1500]}\n\n"
+               f"**Why it did not merge:** {why}")
+    r = desk("ask", "do", "--act", "merge", "--pr", str(item["pr"]), "--checkout", str(checkout), "--because", "L4",
+             "--title", title, "--details", details, timeout=DESK_FILE_S)
+    if r is None:
+        return False, "its command did not run to its end"
+    there = re.search(r"it is on the desk already, as (oa-[a-z0-9]+)", r.stderr + r.stdout) if r.returncode == 1 else None
+    if there:
+        return True, there.group(1)
+    if r.returncode != 0:
+        return False, " ".join((r.stderr or r.stdout).split())[-400:] or f"exit {r.returncode}"
+    filed = re.search(r"\boa-[a-z0-9]+", r.stdout)
+    return True, filed.group() if filed else "an action"
+
+
+def desk_keeps(wt: Path, plan: dict, item: dict, data: dict, verdict: dict, why: str, dry: bool) -> None:
+    """The judge agreed and the desk did not: the merge is the owner's, as an act on the desk with both reasons."""
+    if dry:
+        log(f"{wt}: {item['id']} would file the merge of PR #{item['pr']} on the desk: {why}")
+        return
+    filed, where = file_merge(wt, plan, item, data, verdict, why)
+    reason = (f"{why.rstrip('.')}. " + (f"The merge is on the desk, as {where}. " if filed else f"The merge could not be filed on the desk: {where}. ")
+              + f"The delegate's judge ({verdict['by']}) had agreed: {verdict['reason']}")
+    hand_back(wt, plan, item, reason, DESK_BY, dry, on_desk=where if filed else "")
+
+
 # ---------------------------------------------------------------- the ledger and the owner's messages
 
 def ledger(entry: dict) -> None:
@@ -611,7 +677,9 @@ def settle(wt: Path, item: dict, result: str, by: str, reason: str, sha: str | N
            *(["--sha", sha] if sha else []))
 
 
-def hand_back(wt: Path, plan: dict, item: dict, reason: str, by: str, dry: bool) -> None:
+def hand_back(wt: Path, plan: dict, item: dict, reason: str, by: str, dry: bool, on_desk: str = "") -> None:
+    """Record that the item is the owner's, and send one message. `on_desk` is the act filed for it on the desk, which
+    then takes the place of the owner's line in the message."""
     project = Path(plan["project"]).parent.name if plan.get("project", "").endswith(".git") else wt.name
     what = describe(item)
     log(f"{wt}: {item['id']} handed back ({by}): {reason}")
@@ -619,7 +687,9 @@ def hand_back(wt: Path, plan: dict, item: dict, reason: str, by: str, dry: bool)
         return
     settle(wt, item, "escalated", by, reason)
     ledger({"at": now(), "project": project, "checkout": str(wt), "id": item["id"], "type": item["type"], "result": "escalated",
-            "by": by, "reason": reason, "what": what, "level": item.get("level")})
+            "by": by, "reason": reason, "what": what, "level": item.get("level"), **({"ask": on_desk} if on_desk else {})})
+    if on_desk:
+        return notify(f"charter delegate: {project}, {what}: it is yours, on the desk, as {on_desk}.\n{reason}")
     notify(f"charter delegate: {project}, {what}: handed back to you.\n{reason}\n\nYour line:\n{item.get('fallback')}")
 
 
@@ -749,9 +819,17 @@ def handle(wt: Path, plan: dict, item: dict, dry: bool, use_judge: bool, cap: li
                else f"GitHub did not give {plan.get('slug')}'s default merge method"]
     if why:
         return hand_back(wt, plan, item, "; ".join(why), "rules", dry)
-    v = judge("merge", data, use_judge, item["id"], dry)
+    # a request that waits for the desk is judged once per head, even when a comment or the PR's text changed meanwhile
+    v = judge("merge", data, use_judge, item["id"], dry, same=data["head"] if DESK else "")
     if v["decision"] != "commit":
         return hand_back(wt, plan, item, v["reason"], v["by"], dry)
+    if DESK:   # asked last, and only about a merge the rules and the judge allow
+        may, why_not = may_merge(wt)
+        if may is None and age_s(item) < PENDING_GRACE_S:
+            log(f"{wt}: {item['id']} PR #{item['pr']}: {why_not}, next run")
+            return
+        if may is not True:
+            return desk_keeps(wt, plan, item, data, v, why_not, dry)
     if dry:
         log(f"{wt}: {item['id']} would merge PR #{item['pr']} --{method} at {data['head'][:10]} ({v['by']}): {v['reason']}")
         return

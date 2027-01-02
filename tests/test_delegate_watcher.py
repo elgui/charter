@@ -1,6 +1,7 @@
 """Charter 0.4.14: the owner's delegate watcher, `bin/charter-delegate` (docs/design/owner-delegate.md). The judge
-(`claude -p`) and GitHub (`gh`) are replaced by stubs that record how they were called, so these tests cost nothing and
-reach no network; one real judge call was made by hand on 2026-10-13 (the design doc gives its flags and cost)."""
+(`claude -p`), GitHub (`gh`) and the owner's desk (`owner`) are replaced by stubs that record how they were called, so
+these tests cost nothing and reach no network; one real judge call was made by hand on 2026-10-13 (the design doc gives
+its flags and cost)."""
 import json
 import os
 import subprocess
@@ -80,6 +81,25 @@ FAKE_GH = textwrap.dedent('''\
     else:
         sys.exit(1)
 ''')
+# the owner's desk: FAKE_DESK_EXIT and FAKE_DESK_SAYS are its answer to `may-land`, FAKE_DESK_FILING what a filing meets;
+# the words and exits are the desk's own (tele-claude, services/owner_desk/autopilot/cli.py and services/owner_desk/cli.py)
+FAKE_DESK = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import json, os, sys
+    a = sys.argv[1:]
+    with open(os.environ["FAKE_DESK_LOG"], "a") as f:
+        f.write(json.dumps(a) + "\\n")
+    if a[:3] == ["autopilot", "may-land", "merge"]:
+        code = int(os.environ.get("FAKE_DESK_EXIT", "0"))
+        print(os.environ.get("FAKE_DESK_SAYS", ""), file=sys.stdout if code in (0, 3) else sys.stderr)
+        sys.exit(code)
+    if a[:2] != ["ask", "do"]:
+        sys.exit(2)
+    filing = os.environ.get("FAKE_DESK_FILING")
+    if filing:
+        sys.stderr.write("owner ask: refused, nothing was filed:\\n  - " + filing + "\\n"); sys.exit(1)
+    print("Waiting on you: oa-ab2c " + a[a.index("--title") + 1] + " (! owner show oa-ab2c)")
+''')
 SLUG = "owner-login/proj"
 
 HEAD = "a" * 40
@@ -94,7 +114,9 @@ def a_pr(**over):
     return pr
 
 
-class Watcher(unittest.TestCase):
+class Stubbed(unittest.TestCase):
+    """A project under a fleet of its own, the stubs, and what the tests read back."""
+
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="charter-watch-")).resolve()
         self.fleet = self.tmp / "fleet"
@@ -109,7 +131,8 @@ class Watcher(unittest.TestCase):
         git(self.root, "remote", "add", "origin", f"git@github.com:{SLUG}.git")
         self.state, self.transcripts = self.tmp / "state", self.tmp / "transcripts"
         self.log, self.ghlog, self.notes, self.prfile = (self.tmp / n for n in ("claude.log", "gh.log", "notes.txt", "pr.json"))
-        for name, body in (("claude", FAKE_CLAUDE), ("gh", FAKE_GH)):
+        self.desklog = self.tmp / "desk.log"
+        for name, body in (("claude", FAKE_CLAUDE), ("gh", FAKE_GH), ("owner", FAKE_DESK)):
             (self.tmp / name).write_text(body)
             (self.tmp / name).chmod(0o755)
         self.prfile.write_text(json.dumps(a_pr()))
@@ -118,6 +141,7 @@ class Watcher(unittest.TestCase):
         cleanup(self.tmp)
 
     def env(self, **extra):
+        extra = {"CHARTER_DELEGATE_DESK": "", "FAKE_DESK_LOG": str(self.desklog), **extra}   # never this machine's own desk
         return clean_env(CHARTER_DELEGATE_STATE=str(self.state), CHARTER_DELEGATE_ROOTS=str(self.fleet),
                          CHARTER_DELEGATE_TRANSCRIPTS=str(self.transcripts), CHARTER_DELEGATE_CLAUDE=str(self.tmp / "claude"),
                          CHARTER_DELEGATE_GH=str(self.tmp / "gh"), FAKE_LOG=str(self.log), FAKE_GH_LOG=str(self.ghlog),
@@ -134,6 +158,21 @@ class Watcher(unittest.TestCase):
         p = self.root / ".git" / "charter" / "delegate" / f"{item_id}.json"
         return json.loads(p.read_text()) if p.exists() else None
 
+    def merge(self, env=None, **pr):
+        self.prfile.write_text(json.dumps(a_pr(**pr)))
+        set_config(self.root, delegate={"level": "open"})
+        r = subprocess.run([sys.executable, str(self.root / ".charter" / "bin" / "charter"), "--root", str(self.root), "handover",
+                            "--merge", "7"], capture_output=True, text=True, env=clean_env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.watch(**(env or {}))
+        return json.loads((self.root / ".git" / "charter" / "merges" / "7.json").read_text())["id"] \
+            if (self.root / ".git" / "charter" / "merges" / "7.json").exists() else None
+
+    def gh_calls(self):
+        return [json.loads(l) for l in self.ghlog.read_text().splitlines()] if self.ghlog.exists() else []
+
+
+class Watcher(Stubbed):
     def hand_over_check(self, level="routine", probe="test -f README.md"):
         set_config(self.root, delegate={"level": level})
         text = (self.root / ".taskets" / "u2.md").read_text().replace("probe: `test -f README.md`", f"probe: `{probe}`")
@@ -259,19 +298,6 @@ class Watcher(unittest.TestCase):
         self.assertEqual((v["result"], v["by"]), ("escalated", "rules"))
         self.assertIn("not a line of a message the owner typed", v["reason"])
         self.assertEqual(self.judged(), [])
-
-    def merge(self, env=None, **pr):
-        self.prfile.write_text(json.dumps(a_pr(**pr)))
-        set_config(self.root, delegate={"level": "open"})
-        r = subprocess.run([sys.executable, str(self.root / ".charter" / "bin" / "charter"), "--root", str(self.root), "handover",
-                            "--merge", "7"], capture_output=True, text=True, env=clean_env())
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.watch(**(env or {}))
-        return json.loads((self.root / ".git" / "charter" / "merges" / "7.json").read_text())["id"] \
-            if (self.root / ".git" / "charter" / "merges" / "7.json").exists() else None
-
-    def gh_calls(self):
-        return [json.loads(l) for l in self.ghlog.read_text().splitlines()] if self.ghlog.exists() else []
 
     def test_a_green_reviewed_own_pr_merges_at_its_head_without_admin(self):
         self.merge()
@@ -601,6 +627,212 @@ class Watcher(unittest.TestCase):
         mid = self.merge(env={"FAKE_GH_CONFIG": str(blocked)})
         self.assertFalse([c for c in self.gh_calls() if c[:2] == ["pr", "merge"]])
         self.assertIn("unknown key `bogus_key`", self.verdict(mid)["reason"])
+
+
+class DeskAnswers(Stubbed):
+    """The owner's desk is asked just before a merge (docs/design/owner-delegate.md, Merges). Its no, and its silence,
+    make the merge the owner's."""
+    MANUAL = "leCRM is on Manual, so only Gui may merge a pull request there."
+
+    def desk_env(self, exit=0, says="", filing="", **extra):
+        return {"CHARTER_DELEGATE_DESK": str(self.tmp / "owner"), "FAKE_DESK_EXIT": str(exit), "FAKE_DESK_SAYS": says,
+                "FAKE_DESK_FILING": filing, **extra}
+
+    def no(self, **extra):
+        return self.desk_env(3, f"no: {self.MANUAL}", **extra)
+
+    def desk_calls(self):
+        calls = [json.loads(l) for l in self.desklog.read_text().splitlines()] if self.desklog.exists() else []
+        return [c for c in calls if c[0] == "autopilot"], [c for c in calls if c[0] == "ask"]
+
+    def merged(self):
+        return [c for c in self.gh_calls() if c[:2] == ["pr", "merge"]]
+
+    def rows(self):
+        p = self.state / "ledger.jsonl"
+        return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
+
+    def fresh(self):
+        """Forget what an earlier case left, but the request's own record."""
+        for p in (self.log, self.ghlog, self.desklog, self.notes, self.state / "ledger.jsonl"):
+            p.unlink(missing_ok=True)
+
+    def age(self, minutes):
+        import datetime as dt
+        p = self.root / ".git" / "charter" / "merges" / "7.json"
+        rec = json.loads(p.read_text())
+        rec["at"] = (dt.datetime.now().astimezone() - dt.timedelta(minutes=minutes)).isoformat(timespec="seconds")
+        p.write_text(json.dumps(rec))
+
+    def test_no(self):
+        mid = self.merge(env=self.no())
+        asked, filed = self.desk_calls()
+        self.assertEqual(asked, [["autopilot", "may-land", "merge", "--root", str(self.root)]])
+        self.assertEqual(len(self.judged()), 1)   # the delegate's own check comes first
+        self.assertEqual(self.merged(), [])
+        self.assertEqual(len(filed), 1)
+        act = filed[0]
+        self.assertEqual(act[:10], ["ask", "do", "--act", "merge", "--pr", "7", "--checkout", str(self.root), "--because", "L4"])
+        given = dict(zip(act[10::2], act[11::2]))
+        self.assertEqual(given["--title"], "Merge pull request #7 of proj: Fix the thing")
+        for said in (self.MANUAL, "claude-sonnet-test", "fine", HEAD[:10]):   # both reasons, and the commit the judge read
+            self.assertIn(said, given["--details"])
+        v = self.verdict(mid)
+        self.assertEqual((v["result"], v["by"]), ("escalated", "owner-desk"))
+        for said in ("the desk's no: " + self.MANUAL, "oa-ab2c", "fine"):
+            self.assertIn(said, v["reason"])
+        row = self.rows()[-1]
+        self.assertEqual((row["result"], row["by"], row["ask"]), ("escalated", "owner-desk", "oa-ab2c"))
+        self.assertIn("the desk's no", row["reason"])
+        self.assertIn("on the desk, as oa-ab2c", self.notes.read_text())
+        self.assertNotIn("gh pr merge", self.notes.read_text())   # the act on the desk takes the place of the line
+        self.assertIn("merge PR #7: handed back: the desk's no", self.watch("digest", "--since", "1").stdout)
+        # asked again for the same commit, it is a new request; the desk refuses a second act, which counts as filed
+        self.fresh()
+        again = self.merge(env=self.no(filing="it is on the desk already, as oa-xy7z: `owner join oa-xy7z` tells this session how it ends"))
+        self.assertNotEqual(again, mid)
+        v = self.verdict(again)
+        self.assertEqual((v["result"], v["by"]), ("escalated", "owner-desk"))
+        self.assertIn("The merge is on the desk, as oa-xy7z", v["reason"])
+        self.assertNotIn("Your line:", self.notes.read_text())
+        self.assertEqual(self.merged(), [])
+
+    def test_no_is_settled_once_and_the_waiting_session_reads_the_mark(self):
+        mid = self.merge(env=self.no())
+        self.watch(**self.no())
+        self.assertEqual([len(c) for c in self.desk_calls()], [1, 1])
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import delegate; r = Path(sys.argv[2]); "
+                "sys.exit(delegate.wait(r, delegate.find(r, sys.argv[3]), 0))")
+        r = subprocess.run([sys.executable, "-B", "-c", code, str(REPO / "package" / ".charter"), str(self.root), mid],
+                           capture_output=True, text=True, env=clean_env())
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn(f"handed {mid} back to the owner (escalated, judged by owner-desk): the desk's no", r.stdout)
+
+    def test_no_and_a_filing_that_fails_sends_the_owner_the_line(self):
+        mid = self.merge(env=self.no(filing="GitHub did not say which commit pull request #7 is at"))
+        v = self.verdict(mid)
+        self.assertEqual((v["result"], v["by"]), ("escalated", "owner-desk"))
+        self.assertIn("could not be filed on the desk", v["reason"])
+        self.assertNotIn("ask", self.rows()[-1])
+        notes = self.notes.read_text()
+        self.assertIn("handed back to you", notes)
+        self.assertIn("Your line:\ngh pr merge 7", notes)
+        self.assertEqual(self.merged(), [])
+
+    def test_no_of_a_worktree_is_filed_for_the_main_checkout(self):
+        """The worktree that asked may be gone when the owner clicks."""
+        wt = self.fleet / "proj-wt"
+        self.assertEqual(git(self.root, "worktree", "add", "-q", "-b", "topic", str(wt)).returncode, 0)
+        set_config(self.root, delegate={"level": "open"})
+        r = subprocess.run([sys.executable, str(wt / ".charter" / "bin" / "charter"), "--root", str(wt), "handover", "--merge", "7"],
+                           capture_output=True, text=True, env=clean_env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.watch(**self.no())
+        asked, filed = self.desk_calls()
+        self.assertEqual(asked[0][-1], str(wt))
+        self.assertEqual(filed[0][filed[0].index("--checkout") + 1], str(self.root))
+
+    def test_no_answer(self):
+        """Every exit but 0 and 3, a command that is missing and one that hangs (below) are no answer: never a yes."""
+        mid = self.merge(env=self.desk_env(1, "owner autopilot: no answer."))
+        missing = {"CHARTER_DELEGATE_DESK": str(self.tmp / "nowhere")}
+        for env in (self.desk_env(1), self.desk_env(2), self.desk_env(75), missing):
+            self.prfile.write_text(json.dumps(a_pr(body=f"Edited {env}")))   # the same head: no second verdict
+            r = self.watch(**env)
+            self.assertIn("the desk gave no answer, next run", r.stdout)
+        self.assertIsNone(self.verdict(mid))
+        self.assertEqual((self.merged(), self.desk_calls()[1], self.rows()), ([], [], []))
+        self.assertEqual(len(self.judged()), 1)
+        new = "d" * 40   # a push, reviewed again
+        self.prfile.write_text(json.dumps(a_pr(headRefOid=new, comments=[
+            {"author": {"login": "owner-login"}, "body": f"<!-- charter-review: pass sha={new} -->"}])))
+        self.watch(**self.desk_env(1))
+        self.assertEqual(len(self.judged()), 2)
+        self.age(31)
+        self.watch(**self.desk_env(1))
+        self.assertEqual(len(self.judged()), 2)
+        v = self.verdict(mid)
+        self.assertEqual((v["result"], v["by"]), ("escalated", "owner-desk"))
+        self.assertIn("the desk gave no answer", v["reason"])
+        filed = self.desk_calls()[1]
+        self.assertEqual(len(filed), 1)
+        self.assertIn("the desk gave no answer", filed[0][-1])
+        self.assertIn(new[:10], filed[0][-1])
+        self.assertEqual(self.merged(), [])
+
+    def test_no_answer_then_a_yes_merges_on_the_verdict_it_has(self):
+        mid = self.merge(env=self.desk_env(1))
+        self.watch(**self.desk_env(0))
+        self.assertEqual(self.verdict(mid)["result"], "merged")
+        self.assertEqual(len(self.judged()), 1)
+
+    def test_no_answer_from_a_desk_that_is_gone_sends_the_owner_the_line(self):
+        missing = {"CHARTER_DELEGATE_DESK": str(self.tmp / "nowhere")}
+        mid = self.merge(env=missing)
+        self.assertIsNone(self.verdict(mid))
+        self.age(31)
+        self.watch(**missing)
+        self.assertEqual(self.verdict(mid)["by"], "owner-desk")
+        self.assertIn("Your line:\ngh pr merge 7", self.notes.read_text())
+        self.assertEqual(self.merged(), [])
+
+    def test_no_answer_in_time_is_no_answer(self):
+        (self.tmp / "slow").write_text("#!/bin/sh\nexec sleep 20\n")
+        (self.tmp / "slow").chmod(0o755)
+        code = ("import sys; from importlib.machinery import SourceFileLoader as L; from importlib.util import module_from_spec, spec_from_loader; "
+                "from pathlib import Path; l = L('watcher', sys.argv[1]); m = module_from_spec(spec_from_loader('watcher', l)); "
+                "l.exec_module(m); m.DESK_ASK_S = 0.3; print(m.may_merge(Path(sys.argv[2])))")
+        r = subprocess.run([sys.executable, "-B", "-c", code, str(WATCHER), str(self.root)], capture_output=True, text=True,
+                           timeout=15, env=self.env(CHARTER_DELEGATE_DESK=str(self.tmp / "slow")))
+        self.assertIn("(None, 'the desk gave no answer')", r.stdout, r.stderr)
+
+    def test_yes(self):
+        self.merge(env=self.desk_env(0, "yes: The desk has nothing against it."))
+        asked, filed = self.desk_calls()
+        self.assertEqual((len(asked), filed), (1, []))
+        self.assertEqual(self.merged(), [["pr", "merge", "7", "-R", SLUG, "--squash", "--match-head-commit", HEAD]])
+        row = self.rows()[-1]
+        self.assertEqual(self.verdict(row["id"])["result"], "merged")
+        self.assertEqual((row["result"], row["by"], row["reason"]), ("merged", "claude-sonnet-test", "fine"))
+
+    def test_no_desk(self):
+        """Empty or not there at all, the setting changes nothing: no desk is called, even one that would say no."""
+        for unset in (False, True):
+            with self.subTest(unset=unset):
+                self.fresh()
+                self.merge(statusCheckRollup=[{"name": "ci", "status": "IN_PROGRESS", "conclusion": ""}])   # recorded, not handled
+                self.prfile.write_text(json.dumps(a_pr()))
+                env = self.env(**{**self.no(), "CHARTER_DELEGATE_DESK": ""})
+                if unset:
+                    del env["CHARTER_DELEGATE_DESK"]
+                subprocess.run([sys.executable, str(WATCHER), "run"], capture_output=True, text=True, env=env)
+                self.assertEqual(self.desk_calls(), ([], []))
+                self.assertEqual(self.merged(), [["pr", "merge", "7", "-R", SLUG, "--squash", "--match-head-commit", HEAD]])
+                self.assertEqual((self.rows()[-1]["result"], self.rows()[-1]["by"]), ("merged", "claude-sonnet-test"))
+
+    def test_the_desk_is_not_asked_when_the_delegate_says_no_itself(self):
+        cases = {"rules": ({"mergeStateStatus": "BEHIND"}, {}),
+                 "claude-sonnet-test": ({}, {"FAKE_VERDICT": '{"decision": "escalate", "reason": "unclear", "probes_safe": false, "concerns": []}'})}
+        for by, (pr, env) in cases.items():
+            with self.subTest(by):
+                self.fresh()
+                mid = self.merge(env=self.no(**env), **pr)
+                self.assertEqual(self.verdict(mid)["by"], by)
+                self.assertEqual(self.desk_calls(), ([], []))
+                self.assertIn("Your line:\ngh pr merge 7", self.notes.read_text())
+
+    def test_a_dry_run_files_and_records_nothing(self):
+        mid = self.merge(statusCheckRollup=[{"name": "ci", "status": "IN_PROGRESS", "conclusion": ""}])   # recorded, not handled
+        self.prfile.write_text(json.dumps(a_pr()))
+        r = self.watch("run", "--dry-run", CLAUDECODE="1", **self.no())
+        self.assertIn("would file the merge of PR #7 on the desk: the desk's no", r.stdout)
+        self.age(31)
+        self.watch("run", "--dry-run", CLAUDECODE="1", **self.desk_env(1))
+        r = self.watch("run", "--dry-run", CLAUDECODE="1", **self.desk_env(0))
+        self.assertIn("would merge PR #7", r.stdout)
+        self.assertEqual((self.desk_calls()[1], self.merged(), self.rows()), ([], [], []))
+        self.assertIsNone(self.verdict(mid))
+        self.assertFalse(self.notes.exists() or (self.state / "judged").exists())
 
 
 if __name__ == "__main__":
