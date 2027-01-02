@@ -770,6 +770,21 @@ class DeskAnswers(Stubbed):
         self.assertEqual(len(self.judged()), 2)
         self.assertEqual((self.merged(), self.verdict(mid)["by"]), ([], "claude-sonnet-test"))
 
+    def test_no_and_a_filing_that_does_not_end_is_not_called_a_failure(self):
+        """It may have written the act before it was stopped."""
+        (self.tmp / "slow").write_text("#!/bin/sh\nexec sleep 20\n")
+        (self.tmp / "slow").chmod(0o755)
+        code = ("import sys; from importlib.machinery import SourceFileLoader as L; from importlib.util import module_from_spec, spec_from_loader; "
+                "from pathlib import Path; l = L('watcher', sys.argv[1]); m = module_from_spec(spec_from_loader('watcher', l)); "
+                "l.exec_module(m); m.DESK_FILE_S = 0.3; w = Path(sys.argv[2]); m.desk_keeps(w, {}, {'id': 'm0', 'type': 'merge', 'pr': 7, "
+                "'fallback': 'gh pr merge 7'}, {'head': 'a' * 40}, {'by': 'x', 'reason': 'fine'}, 'no', False)")
+        r = subprocess.run([sys.executable, "-B", "-c", code, str(WATCHER), str(self.root)], capture_output=True, text=True,
+                           timeout=30, env=self.env(CHARTER_DELEGATE_DESK=str(self.tmp / "slow")))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        notes = self.notes.read_text()
+        self.assertIn("It is not known whether the merge is on the desk", notes)
+        self.assertNotIn("could not be filed", notes)
+
     def test_no_answer_then_a_yes_merges_on_the_verdict_it_has(self):
         mid = self.merge(env=self.desk_env(1))
         self.watch(**self.desk_env(0))

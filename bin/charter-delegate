@@ -592,7 +592,7 @@ def may_merge(wt: Path) -> tuple[bool | None, str]:
 
 
 def file_merge(wt: Path, plan: dict, item: dict, data: dict, verdict: dict, why: str) -> tuple[bool, str]:
-    """File the merge on the desk as an act the owner clicks: (True, its id there) or (False, why it is not filed). The
+    """File the merge on the desk as an act the owner clicks: (True, its id there) or (False, a sentence that says what is known). The
     desk keeps one act per pull request and refuses a second, which counts as filed. The act names the main checkout,
     since the worktree that asked may be gone before the owner clicks."""
     common = Path(plan.get("project") or "")
@@ -603,13 +603,13 @@ def file_merge(wt: Path, plan: dict, item: dict, data: dict, verdict: dict, why:
                f"**Why it did not merge:** {why}")
     r = desk("ask", "do", "--act", "merge", "--pr", str(item["pr"]), "--checkout", str(checkout), "--because", "L4",
              "--title", title, "--details", details, timeout=DESK_FILE_S)
-    if r is None:
-        return False, "its command did not run to its end"
+    if r is None:   # it may have been stopped after it wrote the act
+        return False, "It is not known whether the merge is on the desk, since its command did not run to its end: look there before you merge"
     there = re.search(r"it is on the desk already, as (oa-[a-z0-9]+)", r.stderr + r.stdout) if r.returncode == 1 else None
     if there:
         return True, there.group(1)
     if r.returncode != 0:
-        return False, " ".join((r.stderr or r.stdout).split())[-400:] or f"exit {r.returncode}"
+        return False, "The merge could not be filed on the desk: " + (" ".join((r.stderr or r.stdout).split())[-400:] or f"exit {r.returncode}")
     filed = re.search(r"\boa-[a-z0-9]+", r.stdout)
     return True, filed.group() if filed else "an action"
 
@@ -620,7 +620,7 @@ def desk_keeps(wt: Path, plan: dict, item: dict, data: dict, verdict: dict, why:
         log(f"{wt}: {item['id']} would file the merge of PR #{item['pr']} on the desk: {why}")
         return
     filed, where = file_merge(wt, plan, item, data, verdict, why)
-    reason = (f"{why.rstrip('.')}. " + (f"The merge is on the desk, as {where}. " if filed else f"The merge could not be filed on the desk: {where}. ")
+    reason = (f"{why.rstrip('.')}. " + (f"The merge is on the desk, as {where}. " if filed else f"{where.rstrip('.')}. ")
               + f"The delegate's judge ({verdict['by']}) had agreed: {verdict['reason']}")
     hand_back(wt, plan, item, reason, DESK_BY, dry, on_desk=where if filed else "")
 
